@@ -81,15 +81,18 @@ async function lerPixCopiaECola(texto: string): Promise<CodigoLido> {
       .filter(Boolean)
       .join(' · ');
 
-  // O estático com valor já disse tudo o que tem: não há dia para buscar.
+  /** O dia escrito na descrição do Pix, já num dia em que dá para pagar. */
+  const escrito = p?.vencimento ? vencimentoPagavel(p.vencimento, 'antes') : null;
+
+  // O estático com valor já disse tudo o que tem: o banco não sabe de outro dia.
   if (p?.valor && !p.dinamico) {
     return {
       forma: 'PIX',
       codigo: texto,
       valor: p.valor,
-      vencimento: null,
+      vencimento: escrito?.dia ?? null,
       favorecido: p.nome,
-      recado: dizer(p.valor, p.nome),
+      recado: dizer(p.valor, p.nome, escrito?.recado),
     };
   }
 
@@ -100,7 +103,7 @@ async function lerPixCopiaECola(texto: string): Promise<CodigoLido> {
       vencimento: string | null;
     }>('/contas-abertas/banco/ler-qr', { codigo: texto });
     const valor = data.valor ?? p?.valor ?? null;
-    const venc = data.vencimento ? vencimentoPagavel(data.vencimento, 'antes') : null;
+    const venc = data.vencimento ? vencimentoPagavel(data.vencimento, 'antes') : escrito;
     const nome = data.favorecido ?? p?.nome ?? null;
     return {
       forma: 'PIX',
@@ -115,9 +118,14 @@ async function lerPixCopiaECola(texto: string): Promise<CodigoLido> {
       forma: 'PIX',
       codigo: texto,
       valor: p?.valor ?? null,
-      vencimento: null,
+      vencimento: escrito?.dia ?? null,
       favorecido: p?.nome ?? null,
-      recado: dizer(p?.valor ?? null, p?.nome ?? null, 'o banco não disse o valor nem o dia — confira'),
+      recado: dizer(
+        p?.valor ?? null,
+        p?.nome ?? null,
+        escrito?.recado,
+        escrito ? 'o banco não respondeu — confira o valor' : 'o banco não disse o valor nem o dia — confira',
+      ),
     };
   }
 }

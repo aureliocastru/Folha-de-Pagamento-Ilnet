@@ -1071,9 +1071,12 @@ export function NovaDespesa({
       );
     if (p?.nome && !fornecedor) setTermo(p.nome);
     if (p?.valor && pegaValor) setValor(p.valor.toFixed(2));
-    // O estático com valor já disse tudo o que tem: não há dia para buscar.
+    // A fatura de energia escreve o dia na descrição do Pix.
+    const escrito = p?.vencimento ? vencimentoPagavel(p.vencimento, 'antes') : null;
+    if (escrito) setVencimento(escrito.dia);
+    // O estático com valor já disse tudo o que tem: o banco não sabe de outro dia.
     if (p?.valor && !p.dinamico) {
-      dizer(p.valor, p.nome);
+      dizer(p.valor, p.nome, escrito?.recado);
       return;
     }
     /*
@@ -1089,7 +1092,7 @@ export function NovaDespesa({
       .then(({ data }) => {
         const valorLido = data.valor ?? p?.valor ?? null;
         if (data.valor && pegaValor) setValor(data.valor.toFixed(2));
-        const venc = data.vencimento ? vencimentoPagavel(data.vencimento, 'antes') : null;
+        const venc = data.vencimento ? vencimentoPagavel(data.vencimento, 'antes') : escrito;
         if (venc) setVencimento(venc.dia);
         if (data.favorecido && !fornecedor && !p?.nome) setTermo(data.favorecido);
         dizer(
@@ -1100,7 +1103,12 @@ export function NovaDespesa({
         );
       })
       .catch(() =>
-        dizer(p?.valor ?? null, p?.nome ?? null, 'o banco não disse o valor nem o dia — confira'),
+        dizer(
+          p?.valor ?? null,
+          p?.nome ?? null,
+          escrito?.recado,
+          escrito ? 'o banco não respondeu — confira o valor' : 'o banco não disse o valor nem o dia — confira',
+        ),
       );
   }
 

@@ -101,9 +101,27 @@ export interface DadosDoPix {
    * o dia. Esse só o banco lê; o código em si não tem data nenhuma.
    */
   dinamico: boolean;
+  /**
+   * "AAAA-MM-DD" escrito na descrição. O Pix fixo não tem campo de data, mas a
+   * fatura de energia a escreve ali: "Venc: DD.MM.AAAA - R$ …".
+   */
+  vencimento: string | null;
 }
 
-/** Valor e nome de quem recebe, do "copia e cola" de um QR do Pix. */
+/** O dia depois de "Venc" no texto livre do Pix. Sem a palavra, não se adivinha. */
+function vencimentoDaDescricao(descricao: string | undefined): string | null {
+  const achado = descricao?.match(
+    /\bvenc(?:imento|to)?\b\.?\s*:?\s*(\d{2})[./-](\d{2})[./-](\d{4})/i,
+  );
+  if (!achado) return null;
+  const [, dia, mes, ano] = achado;
+  const data = `${ano}-${mes}-${dia}`;
+  const d = new Date(`${data}T00:00:00Z`);
+  // Dia que não existe (31.02) o `Date` empurraria para o mês seguinte.
+  return !Number.isNaN(d.getTime()) && iso(d) === data ? data : null;
+}
+
+/** Valor, nome de quem recebe e, se vier escrito, o dia — do "copia e cola" do Pix. */
 export function lerPix(copiaECola: string): DadosDoPix | null {
   const texto = copiaECola.trim();
   if (!texto.startsWith('0002')) return null;
@@ -112,9 +130,19 @@ export function lerPix(copiaECola: string): DadosDoPix | null {
   const nome = campos.get('59')?.trim() || null;
   // A conta do recebedor fica entre os campos 26 e 51 (o Pix usa o 26).
   let dinamico = false;
+  let vencimento: string | null = null;
   for (let id = 26; id <= 51; id++) {
     const conta = campos.get(String(id));
-    if (conta && camposEmv(conta).has('25')) dinamico = true;
+    if (!conta) continue;
+    const dentro = camposEmv(conta);
+    if (dentro.has('25')) dinamico = true;
+    // O subcampo 02 é a descrição que quem cobra escreveu.
+    vencimento ??= vencimentoDaDescricao(dentro.get('02'));
   }
-  return { valor: Number.isFinite(valor) && valor > 0 ? valor : null, nome, dinamico };
+  return {
+    valor: Number.isFinite(valor) && valor > 0 ? valor : null,
+    nome,
+    dinamico,
+    vencimento,
+  };
 }
