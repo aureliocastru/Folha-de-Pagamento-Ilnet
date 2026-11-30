@@ -15,6 +15,7 @@ import {
   AnteciparParcelaDto,
   AtualizarRecorrenteDto,
   CriarRecorrenteDto,
+  GerarUmaRecorrenteDto,
 } from './dto/recorrente.dto';
 import { RecorrentesService } from './recorrentes.service';
 
@@ -79,6 +80,17 @@ export class RecorrentesController {
   async remover(@Param('id') id: string) {
     await this.service.remover(id);
     return { ok: true };
+  }
+
+  /** A próxima conta desta recorrente, agora, sem esperar a antecedência. */
+  @Post(':id/gerar')
+  @HttpCode(200)
+  gerarUma(
+    @Param('id') id: string,
+    @Body() dto: GerarUmaRecorrenteDto,
+    @Req() req: Request,
+  ) {
+    return this.service.gerarUma(id, dto.proximoVencimento, usuarioId(req));
   }
 
   /**

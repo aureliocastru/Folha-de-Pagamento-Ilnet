@@ -937,3 +937,82 @@ describe('RecorrentesService — mensal com parcelas', () => {
     expect(semMexer.totalParcelas).toBeUndefined();
   });
 });
+
+describe('RecorrentesService.gerarUma', () => {
+  beforeAll(() => {
+    jest.useFakeTimers().setSystemTime(HOJE);
+  });
+  afterAll(() => {
+    jest.useRealTimers();
+  });
+
+  /** Vence em 20/10: longe da janela dos 5 dias, que a rotina respeitaria. */
+  const longe = (over: Record<string, unknown> = {}) =>
+    recorrente({ proximoVencimento: new Date(Date.UTC(2026, 9, 20)), ...over });
+
+  it('gera antes da janela e anda o vencimento um mês', async () => {
+    const { service, contasPagar, atualizacoes } = montarServico({
+      lista: [],
+      registro: longe(),
+    });
+
+    const r = await service.gerarUma('r1', '2026-10-20', 'u1');
+
+    expect(r).toMatchObject({ geradas: 1, titulos: [7777], erros: [] });
+    expect(contasPagar.criarDespesa).toHaveBeenCalledTimes(1);
+    expect(atualizacoes[0]).toMatchObject({
+      proximoVencimento: new Date(Date.UTC(2026, 10, 20)),
+    });
+  });
+
+  it('recusa quando a data da tela já não é a próxima', async () => {
+    const { service, contasPagar } = montarServico({ lista: [], registro: longe() });
+
+    await expect(service.gerarUma('r1', '2026-09-20')).rejects.toThrow(/20\/10\/2026/);
+    expect(contasPagar.criarDespesa).not.toHaveBeenCalled();
+  });
+
+  it('recusa a desligada e a que já saiu inteira', async () => {
+    const desligada = montarServico({ lista: [], registro: longe({ ativa: false }) });
+    await expect(desligada.service.gerarUma('r1', '2026-10-20')).rejects.toThrow(/desligada/);
+
+    const quitada = montarServico({
+      lista: [],
+      registro: longe({ totalParcelas: 6, parcelasLancadas: 6 }),
+    });
+    await expect(quitada.service.gerarUma('r1', '2026-10-20')).rejects.toThrow(/já saíram/);
+    expect(quitada.contasPagar.criarDespesa).not.toHaveBeenCalled();
+  });
+
+  it('a recusa do IXC volta na resposta e não anda o vencimento', async () => {
+    const { service, atualizacoes } = montarServico({
+      lista: [],
+      registro: longe(),
+      erroAoCriar: 'IXC fora do ar',
+    });
+
+    const r = await service.gerarUma('r1', '2026-10-20');
+
+    expect(r.geradas).toBe(0);
+    expect(r.erros[0].erro).toBe('IXC fora do ar');
+    expect(atualizacoes).toEqual([{ ultimoErro: 'IXC fora do ar' }]);
+  });
+
+  it('o segundo pedido só começa depois que o primeiro termina', async () => {
+    const { service, contasPagar } = montarServico({ lista: [], registro: longe() });
+    const ordem: string[] = [];
+    contasPagar.criarDespesa.mockImplementation(async () => {
+      ordem.push('entrou');
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      ordem.push('saiu');
+      return { id: 'c1', idFnApagarIxc: 7777 };
+    });
+
+    await Promise.all([
+      service.gerarUma('r1', '2026-10-20'),
+      service.gerarUma('r1', '2026-10-20'),
+    ]);
+
+    expect(ordem).toEqual(['entrou', 'saiu', 'entrou', 'saiu']);
+  });
+});

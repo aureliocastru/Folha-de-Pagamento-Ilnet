@@ -248,3 +248,9 @@ export class AnteciparParcelaDto {
   /** O dia em que foi antecipada. Sem ele, hoje. */
   @IsOptional() @IsISO8601() data?: string;
 }
+
+/** "Gerar conta" de uma linha da lista. */
+export class GerarUmaRecorrenteDto {
+  /** A data da próxima conta que a tela mostrava no clique (AAAA-MM-DD). */
+  @IsISO8601() proximoVencimento!: string;
+}

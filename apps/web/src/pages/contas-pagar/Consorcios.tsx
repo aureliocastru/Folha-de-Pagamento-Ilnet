@@ -158,7 +158,7 @@ export function ListaDeConsorcios({
     return (
       <Vazio titulo={vazio?.titulo ?? 'Nenhum consórcio cadastrado'}>
         {vazio?.texto ??
-          'Cadastre em "Novo consórcio" — ou, se ele já está nas mensais, use "É consórcio" na linha dele.'}
+          'Cadastre em "Novo consórcio". Se ele já está nas mensais, a janela oferece apagar a mensal.'}
       </Vazio>
     );
   }
@@ -953,8 +953,7 @@ function Numero({
 }
 
 /**
- * Cadastro do consórcio, do financiamento e da mensal — novo, editado, ou uma
- * mensal que vira parcelado.
+ * Cadastro do consórcio, do financiamento e da mensal — novo ou editado.
  *
  * A pergunta que decide tudo é "quantas já saíram": dela sai o número da
  * próxima parcela e quando ele acaba. As que já estão lançadas no IXC, mesmo
@@ -972,7 +971,7 @@ export function CadastroDoConsorcio({
   onFechar,
   onPronto,
 }: {
-  /** A recorrente editada ou convertida; sem ela, é um cadastro novo. */
+  /** A recorrente editada; sem ela, é um cadastro novo. */
   base: Recorrente | null;
   todas: RecorrenteComResumo[];
   /**
@@ -987,12 +986,11 @@ export function CadastroDoConsorcio({
 }) {
   /**
    * A mensal aberta no Editar: o que se marca nela vale para todas as contas
-   * que ainda vão nascer. Uma mensal aberta como consórcio é a conversão.
+   * que ainda vão nascer.
    */
   const editandoMensal = !!base && ficaNasMensais(base) && modo === 'mensal';
   const mensal = (!base && modo === 'mensal') || editandoMensal;
-  const convertendo = !!base && ficaNasMensais(base) && !editandoMensal;
-  const editando = !!base && !convertendo;
+  const editando = !!base;
   const financiamento = base ? base.ehFinanciamento : modo === 'financiamento';
   const oQueE = mensal ? 'recorrente' : financiamento ? 'financiamento' : 'consórcio';
 
@@ -1014,7 +1012,7 @@ export function CadastroDoConsorcio({
     base ? String(base.proximoVencimento).slice(0, 10) : '',
   );
   const [total, setTotal] = useState(base?.totalParcelas ? String(base.totalParcelas) : '');
-  /** Já tinha contagem — vale também para a mensal parcelada que vira consórcio. */
+  /** A que já tinha parcelas ao ser aberta. */
   const contada = base?.totalParcelas != null ? base : null;
   const [lancadas, setLancadas] = useState(contada ? String(contada.parcelasLancadas) : '');
   const [porMes, setPorMes] = useState(String(editando ? base.parcelasPorMes : 1));
@@ -1201,7 +1199,7 @@ export function CadastroDoConsorcio({
           ? `${nomeDoCadastro} cadastrada. A conta de cada mês nasce no IXC 5 dias antes de vencer.`
           : editando
           ? `${financiamento ? 'Financiamento' : 'Consórcio'} de ${nomeDoCadastro} atualizado.`
-          : `${nomeDoCadastro} ${convertendo ? `virou ${oQueE}` : `cadastrado como ${oQueE}`}. As parcelas nascem no IXC 5 dias antes de vencer.`) +
+          : `${nomeDoCadastro} cadastrado como ${oQueE}. As parcelas nascem no IXC 5 dias antes de vencer.`) +
           (apagadas > 0
             ? ` ${apagadas} repetição(ões) mensal(is) do mesmo fornecedor apagada(s).`
             : ''),
@@ -1221,9 +1219,7 @@ export function CadastroDoConsorcio({
       titulo={
         editando
           ? `Editar ${oQueE} — ${nomeDoCadastro || base.fornecedorNome}`
-          : convertendo
-            ? `Transformar em ${oQueE}`
-            : mensal
+          : mensal
               ? 'Nova despesa mensal'
               : financiamento
                 ? 'Novo financiamento'
@@ -1630,9 +1626,7 @@ export function CadastroDoConsorcio({
             ? 'Salvando…'
             : editando
               ? 'Salvar'
-              : convertendo
-                ? `Virar ${oQueE}`
-                : mensal
+              : mensal
                   ? 'Cadastrar despesa mensal'
                   : financiamento
                     ? 'Cadastrar financiamento'

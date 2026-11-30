@@ -40,6 +40,8 @@ export interface ResultadoDaGeracao {
   geradas: number;
   /** Nome de quem ganhou conta agora — para o log e para a tela. */
   fornecedores: string[];
+  /** O número no IXC de cada conta que nasceu. */
+  titulos: number[];
   erros: Array<{ recorrenteId: string; fornecedor: string; erro: string }>;
 }
 
@@ -62,6 +64,8 @@ export interface ResultadoDaGeracao {
 @Injectable()
 export class RecorrentesService {
   private readonly logger = new Logger(RecorrentesService.name);
+  /** A geração em andamento, que a seguinte espera terminar. */
+  private fila: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly prisma: PrismaService,
@@ -565,6 +569,60 @@ export class RecorrentesService {
    * vencimento só anda quando a conta de fato nasceu no IXC.
    */
   async gerarPendentes(usuarioId?: string): Promise<ResultadoDaGeracao> {
+    return this.umaDeCadaVez(() => this.rodada(usuarioId));
+  }
+
+  /**
+   * Gera agora a próxima conta desta recorrente, sem esperar a janela dos dias
+   * de antecedência. No consórcio que paga duas por mês, nascem as do mês.
+   *
+   * `vencimentoVisto` é a data que a tela mostrava no clique. Se a próxima já
+   * não é essa — a rotina acabou de gerar, ou o botão foi tocado duas vezes —,
+   * recusa: sem isso o clique criaria a conta do mês seguinte sem ninguém pedir.
+   */
+  async gerarUma(
+    id: string,
+    vencimentoVisto: string,
+    usuarioId?: string,
+  ): Promise<ResultadoDaGeracao> {
+    return this.umaDeCadaVez(async () => {
+      await this.aprenderCategorias(id);
+      const r = await this.prisma.despesaRecorrente.findUnique({
+        where: { id },
+        include: { antecipadas: { select: { numero: true } } },
+      });
+      if (!r) throw new NotFoundException('Despesa recorrente não encontrada');
+      if (!r.ativa) {
+        throw new BadRequestException('Está desligada. Religue antes de gerar a conta.');
+      }
+      if (dataUtc(vencimentoVisto).getTime() !== r.proximoVencimento.getTime()) {
+        throw new BadRequestException(
+          `A próxima conta agora vence em ${formatarDia(r.proximoVencimento)}: a que ` +
+            'você pediu já foi gerada, ou a data mudou. Confira a lista.',
+        );
+      }
+      if (r.totalParcelas != null && numerosJaSaidos(r).size >= r.totalParcelas) {
+        throw new BadRequestException('Todas as parcelas já saíram: não há conta a gerar.');
+      }
+
+      const resultado = resultadoVazio();
+      await this.gerarDoMes(r, usuarioId, resultado);
+      await this.completarCategorias(usuarioId);
+      return resultado;
+    });
+  }
+
+  /**
+   * A rotina, o "Gerar agora" e o botão da linha leem o mesmo vencimento: dois
+   * ao mesmo tempo criariam a mesma conta duas vezes no IXC.
+   */
+  private umaDeCadaVez<T>(tarefa: () => Promise<T>): Promise<T> {
+    const vez = this.fila.then(tarefa);
+    this.fila = vez.catch(() => undefined);
+    return vez;
+  }
+
+  private async rodada(usuarioId?: string): Promise<ResultadoDaGeracao> {
     const hoje = hojeUtc();
     // Antes de gerar: a conta de hoje já nasce com a categoria aprendida.
     await this.aprenderCategorias();
@@ -573,23 +631,10 @@ export class RecorrentesService {
       include: { antecipadas: { select: { numero: true } } },
     });
 
-    const resultado: ResultadoDaGeracao = {
-      geradas: 0,
-      fornecedores: [],
-      erros: [],
-    };
+    const resultado = resultadoVazio();
 
     for (const r of pendentes) {
-      /*
-       * O vencimento que vale é o dia útil: sábado, domingo e feriado nacional
-       * andam para o próximo dia em que o banco abre. Sem isso a conta nasce
-       * vencendo num dia em que ninguém pode pagá-la, e ela amanhece atrasada.
-       */
-      const vencimento = r.apenasDiasUteis
-        ? proximoDiaUtil(r.proximoVencimento)
-        : r.proximoVencimento;
-
-      const nasceEm = diasAntes(vencimento, r.diasDeAntecedencia);
+      const nasceEm = diasAntes(vencimentoDaConta(r), r.diasDeAntecedencia);
       if (nasceEm > hoje) continue;
 
       /*
@@ -598,141 +643,155 @@ export class RecorrentesService {
        * antecipadas contam: elas já foram pagas, cada uma no número dela.
        */
       const total = r.totalParcelas;
-      const jaSairam = numerosJaSaidos(r);
-      if (total != null && jaSairam.size >= total) continue;
+      if (total != null && numerosJaSaidos(r).size >= total) continue;
 
-      // Recorrente comum gera uma por mês; consórcio, quantas vencem juntas.
-      const porMes = total != null ? Math.max(1, r.parcelasPorMes) : 1;
-      let lancadas = r.parcelasLancadas;
-      let noMes = r.lancadasNoMes;
-
-      try {
-        for (;;) {
-          /*
-           * A próxima da frente que ainda não saiu.
-           *
-           * A parcela antecipada é pulada: ela já foi paga por fora, com o
-           * boleto com desconto, e gerá-la de novo seria cobrar a mesma coisa
-           * duas vezes.
-           */
-          const numero =
-            total != null ? proximaEmAberto(lancadas, jaSairam, total) : lancadas + 1;
-          if (numero == null) break;
-          const conta = await this.contasPagar.criarDespesa(
-            {
-              idFornecedorIxc: r.idFornecedorIxc,
-              fornecedorNome: r.fornecedorNome,
-              valor: Number(r.valor),
-              // Emitida hoje, vencendo no dia combinado: é o que a conta seria
-              // se alguém a lançasse à mão nesta manhã.
-              dataEmissao: hoje,
-              dataVencimento: vencimento,
-              // O "(12/60)" é o mesmo que a nota parcelada escreve, e é por ele
-              // que a lista de contas mostra "parcela 12/60".
-              observacao:
-                total != null
-                  ? `${r.observacao} (${numero}/${total})`.slice(0, 500)
-                  : r.observacao,
-              contaContabil: r.contaContabil ?? undefined,
-              contaPagamento: r.contaPagamento ?? undefined,
-              tipoPagamentoIxc: r.tipoPagamentoIxc ?? undefined,
-            },
-            usuarioId,
-          );
-
-          // A etiqueta desta casa se prende ao número do título, que só existe
-          // depois que o IXC responde.
-          if (r.categoriaId && conta.idFnApagarIxc) {
-            await this.categorias
-              .classificar(conta.idFnApagarIxc, r.categoriaId, usuarioId)
-              .catch((err: unknown) => {
-                this.logger.warn(
-                  `Conta ${conta.idFnApagarIxc} nasceu sem categoria: ${
-                    err instanceof Error ? err.message : String(err)
-                  }`,
-                );
-              });
-          }
-
-          if (total != null) jaSairam.add(numero);
-          lancadas = total != null ? numero : lancadas + 1;
-          noMes += 1;
-          const quitou = total != null && jaSairam.size >= total;
-          const fechouOMes = noMes >= porMes || quitou;
-
-          /*
-           * Cada conta que nasce fica gravada na hora, antes da seguinte: se o
-           * IXC recusar a segunda das duas do mês, a próxima rodada sabe que a
-           * primeira já existe e gera só a que faltou.
-           */
-          await this.prisma.despesaRecorrente.update({
-            where: { id: r.id },
-            data: {
-              ...(fechouOMes
-                ? {
-                    /*
-                     * Só agora o vencimento anda: se a criação tivesse
-                     * falhado, o mês seguinte teria pulado uma conta sem
-                     * ninguém notar.
-                     *
-                     * E anda a partir do dia combinado, não do dia útil que
-                     * foi usado na conta: um vencimento dia 20 que caiu num
-                     * sábado sai dia 22, mas o mês seguinte continua sendo dia
-                     * 20. Contando do 22, a data escorregaria alguns dias por
-                     * ano até não ter mais relação com o combinado com o
-                     * fornecedor.
-                     */
-                    proximoVencimento: mesSeguinte(
-                      r.proximoVencimento,
-                      r.diaDoVencimento,
-                    ),
-                    lancadasNoMes: 0,
-                  }
-                : { lancadasNoMes: noMes }),
-              ...(total != null ? { parcelasLancadas: lancadas } : {}),
-              // A última parcela desliga o consórcio: some da conta do mês e
-              // fica na lista como quitado.
-              ...(quitou ? { ativa: false } : {}),
-              ultimaGeracaoEm: new Date(),
-              ultimoErro: null,
-              contas: { connect: { id: conta.id } },
-            },
-          });
-
-          resultado.geradas += 1;
-          resultado.fornecedores.push(
-            total != null
-              ? `${r.fornecedorNome} (${numero}/${total})`
-              : r.fornecedorNome,
-          );
-          this.logger.log(
-            `Recorrente: conta de ${r.fornecedorNome} gerada no IXC ` +
-              `(título ${conta.idFnApagarIxc ?? '?'}` +
-              (total != null ? `, parcela ${numero}/${total}` : '') +
-              `), vence ${formatarDia(r.proximoVencimento)}.`,
-          );
-
-          if (fechouOMes) break;
-        }
-      } catch (err) {
-        const erro = err instanceof Error ? err.message : String(err);
-        this.logger.error(
-          `Recorrente de ${r.fornecedorNome} falhou: ${erro}`,
-        );
-        await this.prisma.despesaRecorrente.update({
-          where: { id: r.id },
-          data: { ultimoErro: erro },
-        });
-        resultado.erros.push({
-          recorrenteId: r.id,
-          fornecedor: r.fornecedorNome,
-          erro,
-        });
-      }
+      await this.gerarDoMes(r, usuarioId, resultado);
     }
 
     await this.completarCategorias(usuarioId);
     return resultado;
+  }
+
+  /** As contas deste mês de uma recorrente. A falha fica gravada nela. */
+  private async gerarDoMes(
+    r: DespesaRecorrente & { antecipadas: Array<{ numero: number }> },
+    usuarioId: string | undefined,
+    resultado: ResultadoDaGeracao,
+  ): Promise<void> {
+    const hoje = hojeUtc();
+    const vencimento = vencimentoDaConta(r);
+    const total = r.totalParcelas;
+    const jaSairam = numerosJaSaidos(r);
+
+    // Recorrente comum gera uma por mês; consórcio, quantas vencem juntas.
+    const porMes = total != null ? Math.max(1, r.parcelasPorMes) : 1;
+    let lancadas = r.parcelasLancadas;
+    let noMes = r.lancadasNoMes;
+
+    try {
+      for (;;) {
+        /*
+         * A próxima da frente que ainda não saiu.
+         *
+         * A parcela antecipada é pulada: ela já foi paga por fora, com o
+         * boleto com desconto, e gerá-la de novo seria cobrar a mesma coisa
+         * duas vezes.
+         */
+        const numero =
+          total != null ? proximaEmAberto(lancadas, jaSairam, total) : lancadas + 1;
+        if (numero == null) break;
+        const conta = await this.contasPagar.criarDespesa(
+          {
+            idFornecedorIxc: r.idFornecedorIxc,
+            fornecedorNome: r.fornecedorNome,
+            valor: Number(r.valor),
+            // Emitida hoje, vencendo no dia combinado: é o que a conta seria
+            // se alguém a lançasse à mão nesta manhã.
+            dataEmissao: hoje,
+            dataVencimento: vencimento,
+            // O "(12/60)" é o mesmo que a nota parcelada escreve, e é por ele
+            // que a lista de contas mostra "parcela 12/60".
+            observacao:
+              total != null
+                ? `${r.observacao} (${numero}/${total})`.slice(0, 500)
+                : r.observacao,
+            contaContabil: r.contaContabil ?? undefined,
+            contaPagamento: r.contaPagamento ?? undefined,
+            tipoPagamentoIxc: r.tipoPagamentoIxc ?? undefined,
+          },
+          usuarioId,
+        );
+
+        // A etiqueta desta casa se prende ao número do título, que só existe
+        // depois que o IXC responde.
+        if (r.categoriaId && conta.idFnApagarIxc) {
+          await this.categorias
+            .classificar(conta.idFnApagarIxc, r.categoriaId, usuarioId)
+            .catch((err: unknown) => {
+              this.logger.warn(
+                `Conta ${conta.idFnApagarIxc} nasceu sem categoria: ${
+                  err instanceof Error ? err.message : String(err)
+                }`,
+              );
+            });
+        }
+
+        if (total != null) jaSairam.add(numero);
+        lancadas = total != null ? numero : lancadas + 1;
+        noMes += 1;
+        const quitou = total != null && jaSairam.size >= total;
+        const fechouOMes = noMes >= porMes || quitou;
+
+        /*
+         * Cada conta que nasce fica gravada na hora, antes da seguinte: se o
+         * IXC recusar a segunda das duas do mês, a próxima rodada sabe que a
+         * primeira já existe e gera só a que faltou.
+         */
+        await this.prisma.despesaRecorrente.update({
+          where: { id: r.id },
+          data: {
+            ...(fechouOMes
+              ? {
+                  /*
+                   * Só agora o vencimento anda: se a criação tivesse
+                   * falhado, o mês seguinte teria pulado uma conta sem
+                   * ninguém notar.
+                   *
+                   * E anda a partir do dia combinado, não do dia útil que
+                   * foi usado na conta: um vencimento dia 20 que caiu num
+                   * sábado sai dia 22, mas o mês seguinte continua sendo dia
+                   * 20. Contando do 22, a data escorregaria alguns dias por
+                   * ano até não ter mais relação com o combinado com o
+                   * fornecedor.
+                   */
+                  proximoVencimento: mesSeguinte(
+                    r.proximoVencimento,
+                    r.diaDoVencimento,
+                  ),
+                  lancadasNoMes: 0,
+                }
+              : { lancadasNoMes: noMes }),
+            ...(total != null ? { parcelasLancadas: lancadas } : {}),
+            // A última parcela desliga o consórcio: some da conta do mês e
+            // fica na lista como quitado.
+            ...(quitou ? { ativa: false } : {}),
+            ultimaGeracaoEm: new Date(),
+            ultimoErro: null,
+            contas: { connect: { id: conta.id } },
+          },
+        });
+
+        resultado.geradas += 1;
+        if (conta.idFnApagarIxc) resultado.titulos.push(conta.idFnApagarIxc);
+        resultado.fornecedores.push(
+          total != null
+            ? `${r.fornecedorNome} (${numero}/${total})`
+            : r.fornecedorNome,
+        );
+        this.logger.log(
+          `Recorrente: conta de ${r.fornecedorNome} gerada no IXC ` +
+            `(título ${conta.idFnApagarIxc ?? '?'}` +
+            (total != null ? `, parcela ${numero}/${total}` : '') +
+            `), vence ${formatarDia(r.proximoVencimento)}.`,
+        );
+
+        if (fechouOMes) break;
+      }
+    } catch (err) {
+      const erro = err instanceof Error ? err.message : String(err);
+      this.logger.error(
+        `Recorrente de ${r.fornecedorNome} falhou: ${erro}`,
+      );
+      await this.prisma.despesaRecorrente.update({
+        where: { id: r.id },
+        data: { ultimoErro: erro },
+      });
+      resultado.erros.push({
+        recorrenteId: r.id,
+        fornecedor: r.fornecedorNome,
+        erro,
+      });
+    }
   }
 
   /**
@@ -747,9 +806,9 @@ export class RecorrentesService {
    * A descrição tem de ser a mesma porque o fornecedor não basta: o mesmo
    * Marco recebe a previdência, a carne e o salário, cada um na sua categoria.
    */
-  private async aprenderCategorias(): Promise<void> {
+  private async aprenderCategorias(soDesta?: string): Promise<void> {
     const sem = await this.prisma.despesaRecorrente.findMany({
-      where: { ativa: true, categoriaId: null },
+      where: { ativa: true, categoriaId: null, ...(soDesta ? { id: soDesta } : {}) },
       select: { id: true, idFornecedorIxc: true, fornecedorNome: true, observacao: true },
     });
 
@@ -911,6 +970,19 @@ function proximaEmAberto(
     if (!jaSairam.has(n)) return n;
   }
   return null;
+}
+
+function resultadoVazio(): ResultadoDaGeracao {
+  return { geradas: 0, fornecedores: [], titulos: [], erros: [] };
+}
+
+/**
+ * O vencimento que vale é o dia útil: sábado, domingo e feriado nacional andam
+ * para o próximo dia em que o banco abre. Sem isso a conta nasce vencendo num
+ * dia em que ninguém pode pagá-la, e ela amanhece atrasada.
+ */
+function vencimentoDaConta(r: DespesaRecorrente): Date {
+  return r.apenasDiasUteis ? proximoDiaUtil(r.proximoVencimento) : r.proximoVencimento;
 }
 
 /** Hoje à meia-noite em UTC, como o resto das datas desta base. */

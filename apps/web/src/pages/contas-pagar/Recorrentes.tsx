@@ -12,6 +12,7 @@ import {
 import { api, mensagemErro } from '../../lib/api';
 import { combina } from '../../lib/busca';
 import { formatBRL, formatData } from '../../lib/format';
+import { vencimentoPagavel } from '../../lib/dias-uteis';
 import {
   andamento,
   CadastroDoConsorcio,
@@ -215,6 +216,54 @@ export function Recorrentes() {
       setAviso(mensagemErro(err));
     },
   });
+
+  /** A conta de uma linha só, agora, sem esperar os dias de antecedência. */
+  const gerarUma = useMutation({
+    mutationFn: async (r: Recorrente) =>
+      (
+        await api.post<{ titulos: number[]; erros: Array<{ erro: string }> }>(
+          `/recorrentes/${r.id}/gerar`,
+          // A data que está na tela: se a próxima já for outra, a API recusa.
+          { proximoVencimento: String(r.proximoVencimento).slice(0, 10) },
+        )
+      ).data,
+    onSuccess: (resposta, r) => {
+      const falha = resposta.erros[0]?.erro;
+      setErro(!!falha);
+      setAviso(
+        falha
+          ? `A conta de ${r.fornecedorNome} não foi gerada: ${falha}`
+          : `Conta de ${r.fornecedorNome} gerada no IXC` +
+              (resposta.titulos.length
+                ? ` — título ${resposta.titulos.join(' e ')}.`
+                : '.'),
+      );
+      invalidar();
+    },
+    onError: (err) => {
+      setErro(true);
+      setAviso(mensagemErro(err));
+      invalidar();
+    },
+  });
+
+  /** Pergunta antes: a conta nasce no IXC de verdade. */
+  function pedirAConta(r: Recorrente) {
+    const dia = String(r.proximoVencimento).slice(0, 10);
+    const vence = r.apenasDiasUteis
+      ? vencimentoPagavel(dia, 'depois').recado
+      : `vence ${formatData(r.proximoVencimento)}`;
+    const parcelas = r.totalParcelas != null ? andamento(r) : null;
+    const qual = parcelas ? ` · parcela ${parcelas.numeros[0]} de ${parcelas.total}` : '';
+    if (
+      confirm(
+        `Gerar agora no IXC a conta de ${r.fornecedorNome} (${r.observacao})?\n\n` +
+          `${formatBRL(Number(r.valor))} · ${vence}${qual}`,
+      )
+    ) {
+      gerarUma.mutate(r);
+    }
+  }
 
   const gerarAgora = useMutation({
     mutationFn: async () =>
@@ -712,15 +761,18 @@ export function Recorrentes() {
                           >
                             Editar
                           </button>
-                          <button
-                            onClick={() =>
-                              setCadastro({ base: r, modo: 'consorcio' })
-                            }
-                            className="btn btn-sutil btn-p"
-                            title="Tem número de parcelas: passa para Consórcios, numera as contas e para na última"
-                          >
-                            É consórcio
-                          </button>
+                          {r.ativa && !parcelas?.quitado && (
+                            <button
+                              onClick={() => pedirAConta(r)}
+                              disabled={gerarUma.isPending || gerarAgora.isPending}
+                              className="btn btn-primario btn-p"
+                              title="Cria agora no IXC a próxima conta, sem esperar os dias de antecedência"
+                            >
+                              {gerarUma.isPending && gerarUma.variables?.id === r.id
+                                ? 'Gerando…'
+                                : 'Gerar conta'}
+                            </button>
+                          )}
                           {/* Quitada não tem o que religar: não há parcela a gerar. */}
                           {!parcelas?.quitado && (
                             <button
