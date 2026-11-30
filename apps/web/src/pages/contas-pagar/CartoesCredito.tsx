@@ -21,6 +21,7 @@ import { useTermoAdiado } from '../../lib/busca';
 import { formatBRL, formatData } from '../../lib/format';
 import type { CategoriaDespesa } from '../../lib/types';
 import { CampoDeData } from '../../components/CampoDeData';
+import { usePreencherPeloCodigo } from '../../lib/preencher-pelo-codigo';
 import { CamposDasContasDoIxc } from './ContasDoIxc';
 import { FormularioEmPassos } from '../../components/FormularioEmPassos';
 
@@ -329,6 +330,26 @@ function FaturaDoCartao({
   const [codigo, setCodigo] = useState('');
   const [lendo, setLendo] = useState<AlvoDaLeitura | null>(null);
 
+  /* O código colado acerta o vencimento. O valor não: o da fatura é a soma das
+     compras, e o recado mostra o do código para comparar. */
+  const leitura = usePreencherPeloCodigo({
+    preencher: (_, novo) => {
+      if (novo.vencimento) setVencimento(novo.vencimento);
+    },
+    desfazer: (_, anterior) => {
+      setVencimento((atual) =>
+        atual === anterior.vencimento
+          ? dados.vencimentoSugerido.slice(0, 10)
+          : atual,
+      );
+    },
+  });
+
+  function mudarCodigo(novo: string) {
+    setCodigo(novo);
+    void leitura.ler(cartao.id, novo);
+  }
+
   /*
    * Trocar de mês fecha o que estava aberto. O vencimento de outubro digitado
    * aqui não pode ir parar na fatura de novembro com um clique distraído.
@@ -338,6 +359,9 @@ function FaturaDoCartao({
     setGerando(false);
     setVencimento('');
     setCodigo('');
+    leitura.esquecer();
+    // Só a troca de mês limpa; a leitura é refeita a cada desenho da tela.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [competencia]);
 
   const categorias = useQuery({
@@ -368,6 +392,7 @@ function FaturaDoCartao({
       setGerando(false);
       setVencimento('');
       setCodigo('');
+      leitura.esquecer();
       onMudou();
     },
     onError: (err) => onAviso(mensagemErro(err), true),
@@ -562,7 +587,7 @@ function FaturaDoCartao({
                 <input
                   id={`cod-${cartao.id}`}
                   value={codigo}
-                  onChange={(e) => setCodigo(e.target.value)}
+                  onChange={(e) => mudarCodigo(e.target.value)}
                   className="campo num min-w-0 flex-1"
                   placeholder="boleto ou PIX"
                   autoComplete="off"
@@ -586,7 +611,7 @@ function FaturaDoCartao({
               </div>
               {codigo.trim() !== '' && (
                 <p className="mt-1 text-[11px] text-tinta-400">
-                  {classificarCodigo(codigo)}
+                  {leitura.recados[cartao.id] ?? classificarCodigo(codigo)}
                 </p>
               )}
             </div>
@@ -599,7 +624,7 @@ function FaturaDoCartao({
               </button>
               <button
                 onClick={() => gerar.mutate()}
-                disabled={gerar.isPending}
+                disabled={gerar.isPending || leitura.lendo(cartao.id)}
                 className="btn btn-primario"
               >
                 {gerar.isPending ? 'Lançando no IXC…' : 'Lançar no IXC'}
@@ -613,7 +638,7 @@ function FaturaDoCartao({
         <LeitorDeCodigo
           alvo={lendo}
           onLido={(lido) => {
-            setCodigo(lido);
+            mudarCodigo(lido);
             setLendo(null);
           }}
           onFechar={() => setLendo(null)}

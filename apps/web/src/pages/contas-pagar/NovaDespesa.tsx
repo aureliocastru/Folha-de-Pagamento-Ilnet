@@ -18,6 +18,7 @@ import {
 import { api, mensagemErro } from '../../lib/api';
 import { useTermoAdiado } from '../../lib/busca';
 import { lerBoleto, lerPix } from '../../lib/codigo-de-pagamento';
+import { codigoInteiro } from '../../lib/preencher-pelo-codigo';
 import { vencimentoPagavel } from '../../lib/dias-uteis';
 import { ajustarAbaixo } from '../../lib/parcelas';
 import { formatBRL, numeroDigitado, soFracao } from '../../lib/format';
@@ -1985,8 +1986,19 @@ export function NovaDespesa({
                       id="chave-pix"
                       value={chavePix}
                       onChange={(e) => {
-                        setChavePix(e.target.value);
-                        if (!e.target.value) setTipoChavePix('');
+                        const novo = e.target.value;
+                        // Colou o copia e cola inteiro: preenche valor e
+                        // vencimento, como o "Ler código".
+                        if (
+                          /^0002/.test(novo.trim()) &&
+                          codigoInteiro(novo) &&
+                          novo.trim() !== chavePix
+                        ) {
+                          usarCodigoLido('pix', novo.trim());
+                          return;
+                        }
+                        setChavePix(novo);
+                        if (!novo) setTipoChavePix('');
                       }}
                       className="campo"
                       placeholder="Em branco usa a chave do fornecedor no IXC"

@@ -22,6 +22,7 @@ import { useAssistente } from '../../components/Assistente';
 import { combina, useTermoAdiado } from '../../lib/busca';
 import { EMPRESA } from '../../lib/empresa';
 import { formatBRL, formatData } from '../../lib/format';
+import { usePreencherPeloCodigo } from '../../lib/preencher-pelo-codigo';
 import type { CategoriaDespesa } from '../../lib/types';
 import { CampoDeData } from '../../components/CampoDeData';
 import { SeletorComBusca } from '../../components/SeletorComBusca';
@@ -465,7 +466,31 @@ export function ContasContrato() {
     setValores({});
     setVencimentos({});
     setCodigos({});
+    leitura.esquecer();
+    // Só a troca de mês limpa; a leitura é refeita a cada desenho da tela.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [competencia]);
+
+  /** O código colado numa linha preenche o valor e o vencimento dela. */
+  const leitura = usePreencherPeloCodigo({
+    preencher: (id, { valor, vencimento }) => {
+      if (valor) setValores((a) => ({ ...a, [id]: valor }));
+      if (vencimento) setVencimentos((a) => ({ ...a, [id]: vencimento }));
+    },
+    desfazer: (id, { valor, vencimento }) => {
+      if (valor) setValores((a) => (a[id] === valor ? { ...a, [id]: '' } : a));
+      if (vencimento) {
+        setVencimentos((a) => (a[id] === vencimento ? { ...a, [id]: '' } : a));
+      }
+    },
+  });
+
+  function mudarCodigo(id: string, codigo: string) {
+    setCodigos((a) => ({ ...a, [id]: codigo }));
+    void leitura.ler(id, codigo);
+  }
+
+  const lendoAlgum = preenchidas.some((c) => leitura.lendo(c.contrato.id));
 
   const gerar = useMutation({
     mutationFn: async (ids: string[]) => {
@@ -507,6 +532,7 @@ export function ContasContrato() {
         for (const g of r.geradas) delete proximo[g.id];
         return proximo;
       });
+      leitura.esquecer(r.geradas.map((g) => g.id));
       invalidar();
     },
     onError: (err) => {
@@ -723,9 +749,9 @@ export function ContasContrato() {
                     onVencimento={(v) =>
                       setVencimentos((a) => ({ ...a, [linha.contrato.id]: v }))
                     }
-                    onCodigo={(v) =>
-                      setCodigos((a) => ({ ...a, [linha.contrato.id]: v }))
-                    }
+                    onCodigo={(v) => mudarCodigo(linha.contrato.id, v)}
+                    recadoDoCodigo={leitura.recados[linha.contrato.id]}
+                    lendoCodigo={leitura.lendo(linha.contrato.id)}
                     onLer={(alvo) => setLendo({ id: linha.contrato.id, alvo })}
                     onGerar={() => gerar.mutate([linha.contrato.id])}
                     gerando={gerar.isPending}
@@ -748,7 +774,7 @@ export function ContasContrato() {
           </span>
           <button
             onClick={() => gerar.mutate(preenchidas.map((c) => c.contrato.id))}
-            disabled={gerar.isPending}
+            disabled={gerar.isPending || lendoAlgum}
             className="btn btn-primario"
           >
             {gerar.isPending
@@ -769,7 +795,7 @@ export function ContasContrato() {
         <LeitorDeCodigo
           alvo={lendo.alvo}
           onLido={(codigo) => {
-            setCodigos((a) => ({ ...a, [lendo.id]: codigo }));
+            mudarCodigo(lendo.id, codigo);
             setLendo(null);
           }}
           onFechar={() => setLendo(null)}
@@ -845,6 +871,8 @@ function LinhaDoEndereco({
   onValor,
   onVencimento,
   onCodigo,
+  recadoDoCodigo,
+  lendoCodigo,
   onLer,
   onGerar,
   gerando,
@@ -860,6 +888,9 @@ function LinhaDoEndereco({
   onValor: (v: string) => void;
   onVencimento: (v: string) => void;
   onCodigo: (v: string) => void;
+  /** O que a leitura do código disse. Ausente = nada foi lido. */
+  recadoDoCodigo?: string;
+  lendoCodigo: boolean;
   onLer: (alvo: AlvoDaLeitura) => void;
   onGerar: () => void;
   gerando: boolean;
@@ -1110,7 +1141,7 @@ function LinhaDoEndereco({
             </div>
             {codigo.trim() !== '' && (
               <div className="mt-1 text-[11px] text-tinta-400">
-                {classificarCodigo(codigo)}
+                {recadoDoCodigo ?? classificarCodigo(codigo)}
               </div>
             )}
           </>
@@ -1121,7 +1152,7 @@ function LinhaDoEndereco({
         {!gerada && c.ativa ? (
           <button
             onClick={onGerar}
-            disabled={gerando || !(digitado > 0)}
+            disabled={gerando || lendoCodigo || !(digitado > 0)}
             className="btn btn-primario btn-p"
             title={
               digitado > 0
