@@ -1029,6 +1029,10 @@ model DespesaRecorrente {
   /// descrição, que é o que vai na conta do IXC e o que o cartão mostra.
   ehFinanciamento Boolean @default(false) @map("eh_financiamento")
 
+  /// Despesa mensal com número de parcelas (a multa parcelada): conta, numera
+  /// e para na última como o consórcio, mas continua entre as mensais.
+  ehMensal Boolean @default(false) @map("eh_mensal")
+
   // --- Como a conta sai (o mesmo do lançamento avulso) ---
   contaContabil    Int?    @map("conta_contabil")
   contaPagamento   Int?    @map("conta_pagamento")

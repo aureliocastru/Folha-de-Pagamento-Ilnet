@@ -13,7 +13,9 @@ import { api, mensagemErro } from '../../lib/api';
 import { combina } from '../../lib/busca';
 import { formatBRL, formatData } from '../../lib/format';
 import {
+  andamento,
   CadastroDoConsorcio,
+  ficaNasMensais,
   JanelaDeAntecipacao,
   JanelaDeHistorico,
   ListaDeConsorcios,
@@ -50,6 +52,8 @@ export interface Recorrente {
   antecipadas: ParcelaAntecipada[];
   /** É financiamento — e mora na aba dele. O que é vem na descrição. */
   ehFinanciamento: boolean;
+  /** Despesa mensal com número de parcelas: fica entre as mensais. */
+  ehMensal: boolean;
 }
 
 /** Uma parcela paga adiantada: qual era, por quanto saiu e o que ela valia. */
@@ -243,10 +247,10 @@ export function Recorrentes() {
   // Consórcio é a recorrente com fim: mora na aba dele, e não entre as mensais.
   // Financiamento é a mesma coisa marcada como tal — carro, máquina, o que
   // for: quem diz o que é, é a descrição.
-  const parceladas = todos.filter((i) => i.recorrente.totalParcelas != null);
+  const parceladas = todos.filter((i) => !ficaNasMensais(i.recorrente));
   const financiamentos = parceladas.filter((i) => i.recorrente.ehFinanciamento);
   const consorcios = parceladas.filter((i) => !i.recorrente.ehFinanciamento);
-  const itens = todos.filter((i) => i.recorrente.totalParcelas == null);
+  const itens = todos.filter((i) => ficaNasMensais(i.recorrente));
   const ativas = itens.filter((i) => i.recorrente.ativa);
   const porMes = ativas.reduce((s, i) => s + Number(i.recorrente.valor), 0);
 
@@ -610,6 +614,8 @@ export function Recorrentes() {
               </thead>
               <tbody>
                 {itensAchados.map(({ recorrente: r, geradas, diasParaGerar }) => {
+                  /** Só a mensal parcelada tem andamento: as outras não acabam. */
+                  const parcelas = r.totalParcelas != null ? andamento(r) : null;
                   return (
                     <tr
                       key={r.id}
@@ -621,7 +627,14 @@ export function Recorrentes() {
                           {r.observacao}
                         </div>
                         <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          {!r.ativa && (
+                          {parcelas && (
+                            <Selo pequeno tom={parcelas.quitado ? 'pago' : 'info'}>
+                              {parcelas.quitado
+                                ? `quitada · ${parcelas.total} parcelas`
+                                : `${parcelas.pagas} de ${parcelas.total} pagas`}
+                            </Selo>
+                          )}
+                          {!r.ativa && !parcelas?.quitado && (
                             <Selo pequeno tom="neutro">
                               desligada
                             </Selo>
@@ -652,11 +665,11 @@ export function Recorrentes() {
                       </td>
 
                       <td className="td num whitespace-nowrap text-tinta-600">
-                        {formatData(r.proximoVencimento)}
+                        {parcelas?.quitado ? '—' : formatData(r.proximoVencimento)}
                       </td>
 
                       <td className="td text-tinta-500">
-                        {!r.ativa ? (
+                        {!r.ativa || parcelas?.quitado ? (
                           '—'
                         ) : diasParaGerar <= 0 ? (
                           <Selo pequeno tom="atencao">
@@ -708,22 +721,25 @@ export function Recorrentes() {
                           >
                             É consórcio
                           </button>
-                          <button
-                            onClick={() =>
-                              salvar.mutate({
-                                id: r.id,
-                                dados: { ativa: !r.ativa },
-                              })
-                            }
-                            className="btn btn-sutil btn-p"
-                            title={
-                              r.ativa
-                                ? 'Para de gerar; o que já gerou continua lá'
-                                : 'Volta a gerar todo mês'
-                            }
-                          >
-                            {r.ativa ? 'Desligar' : 'Religar'}
-                          </button>
+                          {/* Quitada não tem o que religar: não há parcela a gerar. */}
+                          {!parcelas?.quitado && (
+                            <button
+                              onClick={() =>
+                                salvar.mutate({
+                                  id: r.id,
+                                  dados: { ativa: !r.ativa },
+                                })
+                              }
+                              className="btn btn-sutil btn-p"
+                              title={
+                                r.ativa
+                                  ? 'Para de gerar; o que já gerou continua lá'
+                                  : 'Volta a gerar todo mês'
+                              }
+                            >
+                              {r.ativa ? 'Desligar' : 'Religar'}
+                            </button>
+                          )}
                           <button
                             onClick={() => {
                               if (

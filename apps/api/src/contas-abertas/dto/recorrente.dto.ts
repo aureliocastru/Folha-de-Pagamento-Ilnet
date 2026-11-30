@@ -115,6 +115,9 @@ export class CriarRecorrenteDto {
 
   /** É financiamento: mora na aba dele. O que é fica dito na descrição. */
   @IsOptional() @IsBoolean() ehFinanciamento?: boolean;
+
+  /** Tem parcelas, mas é despesa mensal: fica na aba das mensais. */
+  @IsOptional() @IsBoolean() ehMensal?: boolean;
 }
 
 export class AtualizarRecorrenteDto {
@@ -166,13 +169,16 @@ export class AtualizarRecorrenteDto {
   @Max(31)
   diaDoVencimento?: number;
 
-  /** Preenchido numa recorrente comum, ela vira consórcio. */
+  /**
+   * Preenchido numa recorrente comum, ela passa a ter fim. `null` tira as
+   * parcelas: volta a repetir sem fim.
+   */
   @IsOptional()
-  @Transform(({ value }) => (value === '' || value == null ? undefined : Number(value)))
+  @Transform(({ value }) => (value === '' ? undefined : value == null ? value : Number(value)))
   @IsInt()
   @Min(2)
   @Max(360)
-  totalParcelas?: number;
+  totalParcelas?: number | null;
 
   @IsOptional()
   @Transform(({ value }) => (value === '' || value == null ? undefined : Number(value)))
@@ -202,6 +208,9 @@ export class AtualizarRecorrenteDto {
 
   /** É financiamento: mora na aba dele. O que é fica dito na descrição. */
   @IsOptional() @IsBoolean() ehFinanciamento?: boolean;
+
+  /** Tem parcelas, mas é despesa mensal: fica na aba das mensais. */
+  @IsOptional() @IsBoolean() ehMensal?: boolean;
 }
 
 /**

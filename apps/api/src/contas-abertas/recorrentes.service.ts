@@ -131,6 +131,8 @@ export class RecorrentesService {
       parcelasAntecipadas?: number;
       /** É financiamento: vai para a aba dele. */
       ehFinanciamento?: boolean;
+      /** Tem parcelas, mas fica entre as mensais. */
+      ehMensal?: boolean;
     },
     usuarioId?: string,
   ): Promise<DespesaRecorrente> {
@@ -159,6 +161,7 @@ export class RecorrentesService {
         parcelasPorMes: dados.parcelasPorMes ?? 1,
         parcelasAntecipadas: dados.parcelasAntecipadas ?? 0,
         ehFinanciamento: dados.ehFinanciamento ?? false,
+        ehMensal: dados.ehMensal ?? false,
         criadoPor: usuarioId ?? null,
       },
     });
@@ -167,7 +170,7 @@ export class RecorrentesService {
       `Despesa recorrente criada: ${criada.fornecedorNome}, ` +
         `${dados.valor} todo mês, próxima em ${dados.proximoVencimento}` +
         (criada.totalParcelas
-          ? ` — ${criada.ehFinanciamento ? 'financiamento' : 'consórcio'}, ` +
+          ? ` — ${criada.ehMensal ? 'mensal parcelada' : criada.ehFinanciamento ? 'financiamento' : 'consórcio'}, ` +
             `${criada.parcelasLancadas} de ${criada.totalParcelas} já saíram` +
             (criada.parcelasAntecipadas
               ? ` e ${criada.parcelasAntecipadas} foram antecipadas do fim`
@@ -192,15 +195,18 @@ export class RecorrentesService {
       ativa: boolean;
       apenasDiasUteis: boolean;
       diaDoVencimento: number;
-      totalParcelas: number;
+      /** `null` tira as parcelas: volta a repetir sem fim. */
+      totalParcelas: number | null;
       parcelasLancadas: number;
       parcelasPorMes: number;
       parcelasAntecipadas: number;
       ehFinanciamento: boolean;
+      ehMensal: boolean;
     }>,
   ): Promise<DespesaRecorrente> {
     const atual = await this.buscar(id);
-    const total = dados.totalParcelas ?? atual.totalParcelas ?? undefined;
+    const total =
+      dados.totalParcelas === undefined ? atual.totalParcelas : dados.totalParcelas;
     const lancadas = dados.parcelasLancadas ?? atual.parcelasLancadas;
     const antecipadas = dados.parcelasAntecipadas ?? atual.parcelasAntecipadas;
     conferirParcelas(total, lancadas, antecipadas);
@@ -238,6 +244,11 @@ export class RecorrentesService {
         ...(dados.ehFinanciamento === undefined
           ? {}
           : { ehFinanciamento: dados.ehFinanciamento }),
+        ...(dados.ehMensal === undefined ? {} : { ehMensal: dados.ehMensal }),
+        // Sem total não há contagem: se um dia ganhar parcelas de novo, parte do zero.
+        ...(dados.totalParcelas === null
+          ? { parcelasLancadas: 0, parcelasAntecipadas: 0 }
+          : {}),
         ...(mexeuNaContagem ? { lancadasNoMes: 0 } : {}),
         ...(dados.valor === undefined
           ? {}

@@ -45,6 +45,11 @@ const TIPOS_DE_PAGAMENTO = [
   'Dinheiro',
 ];
 
+/** Mora na aba das mensais: a que não tem fim, e a mensal parcelada. */
+export function ficaNasMensais(r: Recorrente): boolean {
+  return r.totalParcelas == null || r.ehMensal;
+}
+
 /**
  * Os números de parcela que já saíram deste contrato.
  *
@@ -984,9 +989,9 @@ export function CadastroDoConsorcio({
    * A mensal aberta no Editar: o que se marca nela vale para todas as contas
    * que ainda vão nascer. Uma mensal aberta como consórcio é a conversão.
    */
-  const editandoMensal = !!base && base.totalParcelas == null && modo === 'mensal';
+  const editandoMensal = !!base && ficaNasMensais(base) && modo === 'mensal';
   const mensal = (!base && modo === 'mensal') || editandoMensal;
-  const convertendo = !!base && base.totalParcelas == null && !editandoMensal;
+  const convertendo = !!base && ficaNasMensais(base) && !editandoMensal;
   const editando = !!base && !convertendo;
   const financiamento = base ? base.ehFinanciamento : modo === 'financiamento';
   const oQueE = mensal ? 'recorrente' : financiamento ? 'financiamento' : 'consórcio';
@@ -1009,10 +1014,12 @@ export function CadastroDoConsorcio({
     base ? String(base.proximoVencimento).slice(0, 10) : '',
   );
   const [total, setTotal] = useState(base?.totalParcelas ? String(base.totalParcelas) : '');
-  const [lancadas, setLancadas] = useState(editando ? String(base.parcelasLancadas) : '');
+  /** Já tinha contagem — vale também para a mensal parcelada que vira consórcio. */
+  const contada = base?.totalParcelas != null ? base : null;
+  const [lancadas, setLancadas] = useState(contada ? String(contada.parcelasLancadas) : '');
   const [porMes, setPorMes] = useState(String(editando ? base.parcelasPorMes : 1));
   const [antecipadas, setAntecipadas] = useState(
-    editando ? String(base.parcelasAntecipadas) : '',
+    contada ? String(contada.parcelasAntecipadas) : '',
   );
 
   const [categoriaId, setCategoriaId] = useState(base?.categoriaId ?? '');
@@ -1064,6 +1071,12 @@ export function CadastroDoConsorcio({
   const nLancadas = Number(lancadas || 0);
   const nPorMes = Number(porMes);
   const nAntecipadas = Number(antecipadas || 0);
+  /** Na mensal as parcelas são opcionais: em branco, repete sem fim. */
+  const comParcelas = !mensal || total.trim() !== '';
+  const totalValido = Number.isInteger(nTotal) && nTotal >= 2 && nTotal <= 360;
+  // As duas pontas não se ultrapassam: juntas, nunca passam do contrato.
+  const pagasValidas =
+    Number.isInteger(nLancadas) && nLancadas >= 0 && nLancadas + nAntecipadas <= nTotal;
   /** A próxima a pagar do fim para trás, se ele antecipar de novo. */
   const proximaDoFim = nTotal - nAntecipadas;
 
@@ -1081,7 +1094,9 @@ export function CadastroDoConsorcio({
             r.id !== base?.id &&
             r.idFornecedorIxc === fornecedor.id &&
             r.ativa &&
-            r.totalParcelas == null,
+            // Virando consórcio, estas vêm marcadas para apagar: a mensal
+            // parcelada é outra dívida e nunca entra nisso.
+            (mensal ? ficaNasMensais(r) : r.totalParcelas == null),
         )
     : [];
   const [apagar, setApagar] = useState<Set<string> | null>(null);
@@ -1120,16 +1135,11 @@ export function CadastroDoConsorcio({
     Number(valor) > 0 &&
     diaValido &&
     !!vencimento &&
-    (mensal ||
-      (Number.isInteger(nTotal) &&
-        nTotal >= 2 &&
-        nTotal <= 360 &&
-        Number.isInteger(nLancadas) &&
-        nLancadas >= 0 &&
+    (!comParcelas ||
+      (totalValido &&
+        pagasValidas &&
         Number.isInteger(nAntecipadas) &&
         nAntecipadas >= 0 &&
-        // As duas pontas não se ultrapassam: juntas, nunca passam do contrato.
-        nLancadas + nAntecipadas <= nTotal &&
         nPorMes >= 1));
 
   const salvar = useMutation({
@@ -1141,15 +1151,22 @@ export function CadastroDoConsorcio({
         observacao: obs.length >= 3 ? obs : descricaoPadrao,
         proximoVencimento: vencimento,
         diaDoVencimento: nDia,
-        // A mensal não tem parcela nenhuma: ela se repete enquanto o serviço durar.
-        ...(mensal
-          ? { parcelasPorMes: 1, ehFinanciamento: false }
-          : {
+        // Sem parcelas, a mensal se repete enquanto o serviço durar.
+        ...(comParcelas
+          ? {
               totalParcelas: nTotal,
               parcelasLancadas: nLancadas,
-              parcelasPorMes: nPorMes,
+              parcelasPorMes: mensal ? 1 : nPorMes,
               parcelasAntecipadas: nAntecipadas,
-              ehFinanciamento: financiamento,
+              ehFinanciamento: mensal ? false : financiamento,
+              ehMensal: mensal,
+            }
+          : {
+              parcelasPorMes: 1,
+              ehFinanciamento: false,
+              ehMensal: false,
+              // Apagou a quantidade de uma que tinha: o `null` é o que a tira.
+              ...(contada ? { totalParcelas: null } : {}),
             }),
         categoriaId: categoriaId || null,
         tipoPagamentoIxc: tipoPagamento.trim() || undefined,
@@ -1383,10 +1400,13 @@ export function CadastroDoConsorcio({
           </p>
         </div>
 
-        {!mensal && (
-        <div>
+        <div
+          data-passo-falta={
+            !comParcelas || totalValido ? undefined : 'A quantidade vai de 2 a 360.'
+          }
+        >
           <label className="rotulo" htmlFor="co-total">
-            Quantidade de parcelas
+            Quantidade de parcelas{mensal ? ' (opcional)' : ''}
           </label>
           <input
             id="co-total"
@@ -1397,13 +1417,18 @@ export function CadastroDoConsorcio({
             value={total}
             onChange={(e) => setTotal(e.target.value)}
             className="campo num"
-            placeholder="60"
+            placeholder={mensal ? 'Em branco: repete sem fim' : '60'}
           />
         </div>
-        )}
 
-        {!mensal && (
-        <div>
+        {comParcelas && (
+        <div
+          data-passo-falta={
+            !totalValido || pagasValidas
+              ? undefined
+              : 'As já pagas não podem passar da quantidade de parcelas.'
+          }
+        >
           <label className="rotulo" htmlFor="co-lancadas">
             Quantas já foram pagas
           </label>
@@ -1516,7 +1541,10 @@ export function CadastroDoConsorcio({
       {previa && (
         <div className="mt-4 rounded-2xl bg-realce p-4 text-sm text-tinta-600" data-passo-acao>
           {previa.quitado ? (
-            <>Todas as parcelas já saíram — este consórcio não gera mais nada.</>
+            <>
+              Todas as parcelas já saíram —{' '}
+              {mensal ? 'esta despesa' : `este ${oQueE}`} não gera mais nada.
+            </>
           ) : (
             <>
               {previa.numeros.length > 1 ? 'As parcelas ' : 'A parcela '}
@@ -1530,7 +1558,8 @@ export function CadastroDoConsorcio({
               e {previa.numeros.length > 1 ? 'nascem' : 'nasce'} no IXC 5 dias
               antes. Faltam <strong className="num">{previa.faltam}</strong>
               {previa.ultimaEm && <> — a última em {mesAno(previa.ultimaEm)}</>}
-              ; depois dela o {oQueE} para sozinho.
+              ; depois dela{' '}
+              {mensal ? 'a despesa para sozinha' : `o ${oQueE} para sozinho`}.
               {nAntecipadas > 0 && (
                 <>
                   {' '}

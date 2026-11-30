@@ -857,3 +857,83 @@ describe('RecorrentesService — os padrões da mensal', () => {
     expect(dto.contaContabil).toBe(324);
   });
 });
+
+describe('RecorrentesService — mensal com parcelas', () => {
+  beforeAll(() => {
+    jest.useFakeTimers().setSystemTime(HOJE);
+  });
+  afterAll(() => {
+    jest.useRealTimers();
+  });
+
+  const parcelada = (over: Record<string, unknown> = {}) =>
+    recorrente({
+      observacao: 'Multa parcelada',
+      totalParcelas: 12,
+      parcelasLancadas: 3,
+      ehMensal: true,
+      ...over,
+    });
+
+  it('guarda o total, as já pagas e que continua entre as mensais', async () => {
+    const { service, prisma } = montarServico();
+
+    await service.criar({
+      idFornecedorIxc: 196,
+      fornecedorNome: 'Órgão de Teste',
+      valor: 100,
+      observacao: 'Multa parcelada',
+      proximoVencimento: '2026-08-20',
+      totalParcelas: 12,
+      parcelasLancadas: 3,
+      ehMensal: true,
+    });
+
+    expect(prisma.despesaRecorrente.create.mock.calls[0][0].data).toMatchObject({
+      totalParcelas: 12,
+      parcelasLancadas: 3,
+      ehMensal: true,
+    });
+  });
+
+  it('numera a conta pela seguinte às pagas', async () => {
+    const { service, contasPagar } = montarServico({ lista: [parcelada()] });
+
+    await service.gerarPendentes('u1');
+
+    expect(contasPagar.criarDespesa).toHaveBeenCalledTimes(1);
+    expect(contasPagar.criarDespesa).toHaveBeenCalledWith(
+      expect.objectContaining({ observacao: 'Multa parcelada (4/12)' }),
+      'u1',
+    );
+  });
+
+  it('não deixa ter mais pagas do que parcelas', async () => {
+    const { service } = montarServico({ registro: parcelada() });
+
+    await expect(service.atualizar('r1', { parcelasLancadas: 13 })).rejects.toThrow(
+      /Já saíram 13/,
+    );
+  });
+
+  it('apagar a quantidade volta a repetir sem fim e zera a contagem', async () => {
+    const { service, prisma } = montarServico({ registro: parcelada() });
+
+    await service.atualizar('r1', { totalParcelas: null });
+
+    expect(prisma.despesaRecorrente.update.mock.calls[0][0].data).toMatchObject({
+      totalParcelas: null,
+      parcelasLancadas: 0,
+      parcelasAntecipadas: 0,
+    });
+  });
+
+  it('o null da tela chega como null, e o que não veio continua ausente', async () => {
+    const tirando = plainToInstance(AtualizarRecorrenteDto, { totalParcelas: null });
+    expect(await validate(tirando)).toHaveLength(0);
+    expect(tirando.totalParcelas).toBeNull();
+
+    const semMexer = plainToInstance(AtualizarRecorrenteDto, { valor: 10 });
+    expect(semMexer.totalParcelas).toBeUndefined();
+  });
+});
