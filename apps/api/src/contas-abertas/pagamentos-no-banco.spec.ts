@@ -261,7 +261,8 @@ function montarNoBanco(
     pagarBoleto: jest.fn(),
     ...opts.banco,
   };
-  const service = new PagamentosNoBancoService(banco as never, prisma as never, {} as never);
+  const ixc = { getById: jest.fn(async () => TITULO) };
+  const service = new PagamentosNoBancoService(banco as never, prisma as never, ixc as never);
   return { service, banco, prisma, criadas, atualizacoes };
 }
 
@@ -646,5 +647,110 @@ describe('PagamentosNoBancoPoller — a baixa do que o banco pagou', () => {
     await poller.acompanhar();
 
     expect(pagamentos.pagar).not.toHaveBeenCalled();
+  });
+});
+
+/** O Pix limita as consultas sem pagamento, e o banco bloqueia (onz-0019). */
+describe('PagamentosNoBancoService — consultar o Pix sem repetir', () => {
+  beforeEach(() => {
+    jest.useFakeTimers().setSystemTime(new Date('2026-11-30T15:00:00Z'));
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  const pagar = { valorDoTitulo: 1500, desconto: 0 };
+  const depois = (minutos: number) => jest.advanceTimersByTime(minutos * 60_000);
+
+  it('reabrir a janela não consulta de novo', async () => {
+    const { service, banco } = montarNoBanco();
+
+    await service.previa(4242);
+    depois(4);
+    const r = await service.previa(4242);
+
+    expect(r.favorecido).toBe('FORNECEDOR LTDA');
+    expect(banco.donoDaChave).toHaveBeenCalledTimes(1);
+  });
+
+  it('o pagamento leva a consulta que a janela mostrou', async () => {
+    const donoDaChave = jest.fn(async () => ({
+      nome: 'FORNECEDOR LTDA',
+      documento: null,
+      banco: null,
+      endToEndId: 'E-DA-JANELA',
+    }));
+    const { service, banco } = montarNoBanco({ banco: { donoDaChave } });
+
+    await service.previa(4242);
+    await service.enviar(4242, TITULO, pagar);
+
+    expect(donoDaChave).toHaveBeenCalledTimes(1);
+    expect(banco.pagarPix).toHaveBeenCalledWith(
+      expect.objectContaining({ endToEndIdDaConsulta: 'E-DA-JANELA' }),
+    );
+  });
+
+  it('o número da consulta serve a um pagamento só', async () => {
+    let n = 0;
+    const donoDaChave = jest.fn(async () => ({
+      nome: 'X',
+      documento: null,
+      banco: null,
+      endToEndId: `E${++n}`,
+    }));
+    const { service, banco } = montarNoBanco({ banco: { donoDaChave } });
+
+    await service.previa(4242);
+    await Promise.all([service.enviar(4242, TITULO, pagar), service.enviar(4243, TITULO, pagar)]);
+
+    const chamadas = banco.pagarPix.mock.calls as unknown as Array<
+      [{ endToEndIdDaConsulta: string }]
+    >;
+    expect(chamadas.map((c) => c[0].endToEndIdDaConsulta).sort()).toEqual(['E1', 'E2']);
+  });
+
+  it('passados os cinco minutos, pergunta de novo', async () => {
+    const { service, banco } = montarNoBanco();
+
+    await service.previa(4242);
+    depois(6);
+    await service.previa(4242);
+
+    expect(banco.donoDaChave).toHaveBeenCalledTimes(2);
+  });
+
+  it('bloqueado, não bate no banco até o prazo que ele deu', async () => {
+    const donoDaChave = jest
+      .fn()
+      .mockRejectedValueOnce(
+        new RecusaDoBanco(
+          'ModoBank: Padrão de consultas identificado como incomum. Tente novamente em 29 minutos. (onz-0019)',
+          429,
+        ),
+      )
+      .mockResolvedValue({ nome: 'JOAO', documento: null, banco: null, endToEndId: 'E9' });
+    const { service, banco } = montarNoBanco({ banco: { donoDaChave } });
+
+    await expect(service.previa(4242)).rejects.toThrow(/incomum/);
+    depois(9);
+    await expect(service.previa(4242)).rejects.toThrow(/cerca de 20 minuto/);
+    await expect(service.enviar(4242, TITULO, pagar)).rejects.toThrow(/onz-0019/);
+    expect(donoDaChave).toHaveBeenCalledTimes(1);
+    expect(banco.pagarPix).not.toHaveBeenCalled();
+
+    depois(21);
+    await expect(service.previa(4242)).resolves.toMatchObject({ favorecido: 'JOAO' });
+  });
+
+  it('outra falha não se guarda nem pausa: a tentativa seguinte pergunta', async () => {
+    const donoDaChave = jest
+      .fn()
+      .mockRejectedValueOnce(new Error('socket hang up'))
+      .mockResolvedValue({ nome: 'JOAO', documento: null, banco: null, endToEndId: 'E9' });
+    const { service } = montarNoBanco({ banco: { donoDaChave } });
+
+    await expect(service.previa(4242)).rejects.toThrow(/socket/);
+    await expect(service.previa(4242)).resolves.toMatchObject({ favorecido: 'JOAO' });
   });
 });

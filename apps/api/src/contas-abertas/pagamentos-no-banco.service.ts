@@ -22,6 +22,7 @@ import {
 import { MODOBANK_RECEBER } from '../modobank/modobank.module';
 import { lerPixDaGuia } from '../impostos/guias.parse';
 import { PrismaService } from '../prisma/prisma.service';
+import { ConsultasDoBanco } from './consultas-do-banco';
 import {
   comoPagar,
   motivoDoPix,
@@ -71,6 +72,7 @@ export interface NoBancoNaLista {
 @Injectable()
 export class PagamentosNoBancoService {
   private readonly logger = new Logger(PagamentosNoBancoService.name);
+  private readonly consultas = new ConsultasDoBanco();
 
   constructor(
     private readonly banco: ModobankClient,
@@ -97,7 +99,9 @@ export class PagamentosNoBancoService {
     codigo: string,
   ): Promise<{ valor: number | null; favorecido: string | null; vencimento: string | null }> {
     this.exigirAtivo();
-    return this.banco.lerCopiaECola(codigo, novaChave(0));
+    return this.consultas.ver('qr', codigo.trim(), () =>
+      this.banco.lerCopiaECola(codigo, novaChave(0)),
+    );
   }
 
   /**
@@ -148,7 +152,7 @@ export class PagamentosNoBancoService {
     const raw = await this.titulo(idFnApagar);
     const valorDoTitulo = lerSituacaoContaPagar(raw).valorAberto;
     const como = await this.exigirComo(idFnApagar, raw);
-    const destino = await this.resolver(como, valorDoTitulo, novaChave(idFnApagar));
+    const destino = await this.resolver(como, valorDoTitulo, novaChave(idFnApagar), 'ver');
     return {
       forma: como.forma,
       favorecido: destino.favorecido,
@@ -199,7 +203,7 @@ export class PagamentosNoBancoService {
     const como = await this.exigirComo(idFnApagar, raw);
     const chave = novaChave(idFnApagar);
     const valorPix = Math.round((opcoes.valorDoTitulo - opcoes.desconto) * 100) / 100;
-    const destino = await this.resolver(como, valorPix, chave);
+    const destino = await this.resolver(como, valorPix, chave, 'usar');
 
     if (como.forma === 'BOLETO' && opcoes.desconto > 0) {
       avisos.push(
@@ -421,6 +425,8 @@ export class PagamentosNoBancoService {
     como: ComoPagar,
     valorDoPix: number,
     chave: string,
+    /** "ver" é a janela mostrando; "usar" é o pagamento saindo. */
+    modo: 'ver' | 'usar',
   ): Promise<{
     destino: string;
     favorecido: string | null;
@@ -466,7 +472,9 @@ export class PagamentosNoBancoService {
     }
 
     if (como.copiaECola) {
-      const qr = await this.banco.lerCopiaECola(como.codigo, chave);
+      const qr = await this.consultas[modo]('qr', como.codigo.trim(), () =>
+        this.banco.lerCopiaECola(como.codigo, chave),
+      );
       return {
         destino: como.codigo,
         favorecido: qr.favorecido,
@@ -475,11 +483,14 @@ export class PagamentosNoBancoService {
       };
     }
 
+    const consultar = (pix: string) =>
+      this.consultas[modo]('chave', pix, () => this.banco.donoDaChave(pix));
+
     let usada = como.chave;
-    let dono = await this.banco.donoDaChave(como.chave);
+    let dono = await consultar(como.chave);
     if (!dono && como.alternativa) {
       usada = como.alternativa;
-      dono = await this.banco.donoDaChave(como.alternativa);
+      dono = await consultar(como.alternativa);
     }
     if (!dono) {
       throw new BadRequestException(
