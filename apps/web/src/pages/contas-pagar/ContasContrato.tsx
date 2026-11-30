@@ -214,18 +214,45 @@ function CnpjDaEmpresa() {
 }
 
 /**
- * Um número que se clica para copiar — o CNPJ da casa, a conta contrato de cada
- * endereço. O portal da concessionária pede os dois, um atrás do outro, para
- * baixar a segunda via.
+ * O que vai embaixo da conta contrato: a observação do endereço, ou o CNPJ da
+ * casa quando ele não tem uma.
+ *
+ * A observação costuma ser o CPF do titular. Ele aparece como foi escrito e é
+ * copiado só com os dígitos, como o CNPJ. Texto que não é documento é copiado
+ * inteiro.
+ */
+function documentoDoEndereco(observacao: string | null) {
+  const texto = observacao?.trim();
+  if (!texto) return { rotulo: 'CNPJ:', numero: EMPRESA.cnpj };
+
+  const digitos = texto.replace(/\D/g, '');
+  const soNumero = /^[\d.\-/\s]+$/.test(texto);
+  if (soNumero && digitos.length === 11) {
+    return { rotulo: 'CPF:', numero: digitos, mostrado: texto };
+  }
+  if (soNumero && digitos.length === 14) {
+    return { rotulo: 'CNPJ:', numero: digitos, mostrado: texto };
+  }
+  return { rotulo: '', numero: texto };
+}
+
+/**
+ * Um número que se clica para copiar — o CNPJ da casa, a conta contrato e o
+ * documento de cada endereço. O portal da concessionária pede um atrás do outro
+ * para baixar a segunda via.
  */
 function NumeroDeCopiar({
   rotulo,
   numero,
+  mostrado = numero,
   titulo,
   pequeno = false,
 }: {
   rotulo: string;
+  /** O que vai para a área de transferência. */
   numero: string;
+  /** Como aparece na tela, quando é diferente do que se copia. */
+  mostrado?: string;
   titulo: string;
   /** Na linha da tabela, embaixo do nome do endereço. */
   pequeno?: boolean;
@@ -289,11 +316,12 @@ function NumeroDeCopiar({
           type="button"
           onClick={copiar}
           title={titulo}
-          className="group/cc inline-flex items-center gap-1.5 rounded-md bg-tinta-100 px-1.5 py-0.5 text-xs text-tinta-500 transition hover:bg-brand-500/10 hover:text-brand-700 dark:hover:text-brand-300"
+          className="group/cc inline-flex items-center gap-1.5 rounded-md bg-tinta-100 px-1.5 py-0.5 text-left text-xs text-tinta-500 transition hover:bg-brand-500/10 hover:text-brand-700 dark:hover:text-brand-300"
         >
-          <span>{rotulo}</span>
-          <span ref={numeroRef} className="num font-medium text-tinta-600 group-hover/cc:text-inherit">
-            {numero}
+          {rotulo && <span>{rotulo}</span>}
+          {/* Observação em texto corrido quebra dentro da etiqueta. */}
+          <span ref={numeroRef} className="num min-w-0 break-words font-medium text-tinta-600 group-hover/cc:text-inherit">
+            {mostrado}
           </span>
           <IconeCopiar />
         </button>
@@ -312,7 +340,7 @@ function NumeroDeCopiar({
         title={titulo}
         className="num rounded-lg border border-tinta-200 bg-papel px-2.5 py-1 text-[15px] font-semibold tracking-wide text-tinta-800 transition hover:border-brand-300 hover:bg-brand-500/5 hover:text-brand-700"
       >
-        {numero}
+        {mostrado}
       </button>
       {aviso}
     </span>
@@ -888,13 +916,15 @@ function LinhaDoEndereco({
             titulo={`Copiar a conta contrato de ${c.apelido}`}
           />
         </div>
-        {/* A observação com cara de anotação — o traço do lado a separa do
-            número de cima, que é outra coisa (e às vezes ela é um CPF). */}
-        {c.observacao && (
-          <p className="mt-1.5 max-w-[18rem] border-l-2 border-tinta-200 pl-2 text-xs leading-snug text-tinta-400">
-            {c.observacao}
-          </p>
-        )}
+        {/* O segundo dado que o portal pede: o documento do titular. Quando o
+            endereço não tem observação, a conta está no nome da empresa. */}
+        <div className="mt-1.5">
+          <NumeroDeCopiar
+            pequeno
+            {...documentoDoEndereco(c.observacao)}
+            titulo={`Copiar o documento de ${c.apelido}`}
+          />
+        </div>
         {(!c.ativa || mostrarFornecedor) && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {!c.ativa && (
