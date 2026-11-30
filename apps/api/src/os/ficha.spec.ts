@@ -92,6 +92,11 @@ const LOGIN: Record<string, unknown> = {
   ftth_porta: '8',
   ultima_conexao_inicial: '2026-10-23 08:39:50',
   sinal_ultimo_atendimento: '',
+  // Inventadas, no formato das de produção: a do cliente com 8 letras e
+  // números, e a segunda, que é a mesma para todo mundo.
+  usuario_router1: 'admin',
+  senha_router1: 'Qa7k2m9x',
+  senha_router2: 'SenhaGeral2026',
 };
 
 const CIDADE = { nome: 'São Mateus do Maranhão', uf: 'MA' };
@@ -201,6 +206,22 @@ describe('montarFicha', () => {
 
   it('a senha do cliente na central não sai na ficha', () => {
     expect(JSON.stringify(ficha())).not.toContain('05666778307');
+  });
+
+  it('o usuário e a senha do router do cliente vão para o técnico', () => {
+    expect(ficha().login).toMatchObject({ usuarioDoRouter: 'admin', senhaDoRouter: 'Qa7k2m9x' });
+  });
+
+  it('a segunda senha do router, a que é igual para todo mundo, não sai na ficha', () => {
+    expect(JSON.stringify(ficha())).not.toContain('SenhaGeral2026');
+  });
+
+  it('login sem senha do router no IXC fica sem ela', () => {
+    const semSenha = { ...LOGIN, usuario_router1: '', senha_router1: '  ' };
+    expect(ficha({ login: semSenha }).login).toMatchObject({
+      usuarioDoRouter: null,
+      senhaDoRouter: null,
+    });
   });
 
   it('o login do cliente é o da central, mesmo com o e-mail do cadastro preenchido', () => {

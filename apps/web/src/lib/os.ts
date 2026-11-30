@@ -283,6 +283,10 @@ export interface LoginDaFicha {
   porta: string | null;
   ultimaConexao: string | null;
   sinal: string | null;
+  /** O usuário de entrar no router do cliente ("admin", "root"). */
+  usuarioDoRouter: string | null;
+  /** A senha do router do cliente, uma para cada um. */
+  senhaDoRouter: string | null;
 }
 
 /**

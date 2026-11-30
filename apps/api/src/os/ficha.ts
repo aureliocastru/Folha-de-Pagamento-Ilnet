@@ -12,7 +12,9 @@
  *  - `cliente_contrato` (`id_contrato_kit`) — o plano e a situação dele;
  *  - `radusuarios` (`id_login`) — o login do cliente, se está no ar, a caixa
  *    e a porta onde a fibra dele termina, com o nome da caixa lido de
- *    `rad_caixa_ftth` ("R17A_CTO07", que é o que está escrito nela no poste);
+ *    `rad_caixa_ftth` ("R17A_CTO07", que é o que está escrito nela no poste),
+ *    e o usuário e a senha do router, para o técnico entrar no aparelho do
+ *    cliente (pedido de 30/11/2026);
  *  - `cidade` (`id_cidade`) com a `uf` — o nome da cidade e a sigla.
  *
  * **Nada daqui se escreve.** A ficha é leitura: o que o técnico faz na OS
@@ -28,6 +30,10 @@
  *    nada aqui;
  *  - **a senha do cliente na central** (`cliente.senha`) — não é dado de
  *    serviço, e ninguém precisa dela no portão;
+ *  - **a segunda senha do router** (`radusuarios.senha_router2`) — não é do
+ *    cliente: nos 400 logins ativos mais recentes ela tem só 7 valores, os
+ *    mesmos para todo mundo (conferido em 30/11/2026). A senha do router que
+ *    vai para a ficha é a `senha_router1`, uma para cada cliente;
  *  - **o protocolo e a filial** — o técnico não usa nenhum dos dois no
  *    serviço, e eles empurravam para baixo o que ele usa (pedido de
  *    26/11/2026);
@@ -125,6 +131,16 @@ export interface LoginDaFicha {
   ultimaConexao: string | null;
   /** O sinal anotado no último atendimento, quando houve. */
   sinal: string | null;
+  /**
+   * O usuário de entrar no router do cliente (`usuario_router1`): "admin" ou
+   * "root" nesta base.
+   */
+  usuarioDoRouter: string | null;
+  /**
+   * A senha do router do cliente (`senha_router1`): uma para cada cliente,
+   * preenchida em todos os 400 logins ativos mais recentes (30/11/2026).
+   */
+  senhaDoRouter: string | null;
 }
 
 /** A ficha inteira, como a tela do técnico a recebe. */
@@ -309,6 +325,10 @@ export function lerLoginDaFicha(
     porta: texto(bruto?.ftth_porta),
     ultimaConexao: data(bruto?.ultima_conexao_inicial),
     sinal: texto(bruto?.sinal_ultimo_atendimento),
+    usuarioDoRouter: texto(bruto?.usuario_router1),
+    // Sem o `texto()`: uma senha "0" é senha, não vazio. Só os espaços das
+    // pontas saem, que ninguém digita na tela do router.
+    senhaDoRouter: String(bruto?.senha_router1 ?? '').trim() || null,
   };
 }
 

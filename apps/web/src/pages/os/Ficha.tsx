@@ -112,7 +112,18 @@ export function CampoFichaDaOs() {
                 <Linha rotulo="Nome" valor={cliente.nome} />
                 <Linha
                   rotulo={cliente.tipoPessoa === 'J' ? 'CNPJ' : 'CPF'}
-                  valor={cliente.documento && <DocumentoComCopiar documento={cliente.documento} />}
+                  valor={
+                    cliente.documento && (
+                      // Só os dígitos, sem pontos, barra nem traço — é como os
+                      // campos onde o técnico cola o documento costumam pedi-lo
+                      // (pedido de 26/11/2026).
+                      <TextoComCopiar
+                        texto={cliente.documento}
+                        copiar={cliente.documento.replace(/\D/g, '')}
+                        copiado="copiado, sem pontos"
+                      />
+                    )
+                  }
                 />
                 <Linha rotulo="ID do cliente" valor={String(cliente.id)} num />
                 {cliente.contato && <Linha rotulo="Falar com" valor={cliente.contato} />}
@@ -177,6 +188,18 @@ export function CampoFichaDaOs() {
                       {f.login.online ? 'conectado agora' : 'fora do ar'}
                     </Selo>
                   </span>
+                }
+              />
+              {/* Para o técnico entrar no router do cliente (pedido de 30/11/2026). */}
+              {f.login.usuarioDoRouter && (
+                <Linha rotulo="Usuário router" valor={f.login.usuarioDoRouter} num />
+              )}
+              <Linha
+                rotulo="Senha router"
+                valor={
+                  f.login.senhaDoRouter && (
+                    <TextoComCopiar texto={f.login.senhaDoRouter} copiar={f.login.senhaDoRouter} />
+                  )
                 }
               />
               {(f.login.caixaId !== null || f.login.porta) && (
@@ -313,25 +336,31 @@ function LinhaDoTelefone({ telefone: t }: { telefone: TelefoneDoCliente }) {
 }
 
 /**
- * O CPF ou o CNPJ como está no cadastro, e ao lado o atalho que copia só os
- * dígitos, sem pontos, barra nem traço — é como os campos onde o técnico cola
- * o documento costumam pedi-lo (pedido de 26/11/2026).
+ * Um valor da ficha como está no IXC, e ao lado o atalho que copia `copiar` —
+ * o CPF vai só com os dígitos, a senha do router vai como está.
  *
  * Quando o navegador recusa a área de transferência (fora de HTTPS, dentro de
- * um visualizador embutido), tenta o jeito antigo; se nem esse copiar, os
- * dígitos aparecem ao lado, já selecionados, para o técnico segurar e copiar.
- * Dizer "copiado" sem ter copiado faria ele colar outra coisa.
+ * um visualizador embutido), tenta o jeito antigo; se nem esse copiar, o que
+ * ia ser copiado aparece ao lado, já selecionado, para o técnico segurar e
+ * copiar. Dizer "copiado" sem ter copiado faria ele colar outra coisa.
  */
-function DocumentoComCopiar({ documento }: { documento: string }) {
-  const digitos = documento.replace(/\D/g, '');
+function TextoComCopiar({
+  texto,
+  copiar: valor,
+  copiado = 'copiado',
+}: {
+  texto: string;
+  copiar: string;
+  copiado?: string;
+}) {
   const [estado, setEstado] = useState<'parado' | 'copiado' | 'selecionado'>('parado');
-  const digitosRef = useRef<HTMLSpanElement>(null);
+  const valorRef = useRef<HTMLSpanElement>(null);
   const relogio = useRef<number | undefined>(undefined);
 
   useEffect(() => () => window.clearTimeout(relogio.current), []);
 
   useEffect(() => {
-    const alvo = digitosRef.current;
+    const alvo = valorRef.current;
     if (estado !== 'selecionado' || !alvo) return;
     const faixa = document.createRange();
     faixa.selectNodeContents(alvo);
@@ -344,13 +373,13 @@ function DocumentoComCopiar({ documento }: { documento: string }) {
     let copiou = false;
     try {
       if (navigator.clipboard?.writeText) {
-        await navigator.clipboard.writeText(digitos);
+        await navigator.clipboard.writeText(valor);
         copiou = true;
       }
     } catch {
       copiou = false;
     }
-    if (!copiou) copiou = copiarSemAreaDeTransferencia(digitos);
+    if (!copiou) copiou = copiarSemAreaDeTransferencia(valor);
     setEstado(copiou ? 'copiado' : 'selecionado');
     window.clearTimeout(relogio.current);
     relogio.current = window.setTimeout(() => setEstado('parado'), copiou ? 2000 : 8000);
@@ -358,10 +387,10 @@ function DocumentoComCopiar({ documento }: { documento: string }) {
 
   return (
     <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <span className="num">{documento}</span>
-      {digitos && (
+      <span className="num">{texto}</span>
+      {valor && (
         // Os 36px do alvo de toque (index.css) ficam, mas sem empurrar a linha
-        // para baixo do rótulo "CPF": a margem negativa devolve o que sobra.
+        // para baixo do rótulo: a margem negativa devolve o que sobra.
         <button
           type="button"
           onClick={() => void copiar()}
@@ -372,13 +401,13 @@ function DocumentoComCopiar({ documento }: { documento: string }) {
       )}
       <span aria-live="polite" className="text-[12px] font-semibold">
         {estado === 'copiado' && (
-          <span className="text-emerald-700 dark:text-emerald-300">copiado, sem pontos</span>
+          <span className="text-emerald-700 dark:text-emerald-300">{copiado}</span>
         )}
         {estado === 'selecionado' && (
           <span className="text-amber-700 dark:text-amber-300">
             segure para copiar:{' '}
-            <span ref={digitosRef} className="num select-all text-tinta-800">
-              {digitos}
+            <span ref={valorRef} className="num select-all text-tinta-800">
+              {valor}
             </span>
           </span>
         )}
