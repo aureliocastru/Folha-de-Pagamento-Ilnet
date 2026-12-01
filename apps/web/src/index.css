@@ -1248,7 +1248,7 @@
     background: rgb(var(--papel));
     border-top: 1px solid rgb(var(--tinta-100));
   }
-  .janela-miolo [data-rodape].flex {
+  .janela-miolo [data-rodape='linha'] {
     flex-wrap: wrap;
     justify-content: stretch;
     gap: 0.5rem;
@@ -1256,16 +1256,16 @@
   /* Cada botão ocupa o que o texto dele pede e divide a sobra: "Cancelar" e
      "Salvar" lado a lado; um rótulo comprido ("Pagar R$ 12.229,85 pelo banco")
      não cabe ao lado e desce para a linha de baixo, a que o polegar alcança. */
-  .janela-miolo [data-rodape].flex > .btn {
+  .janela-miolo [data-rodape='linha'] > .btn {
     flex: 1 1 auto;
   }
   /* A frase que acompanha os botões ("2 contas, uma de cada vez") ganha a
      linha de cima, e os botões ficam todos juntos embaixo. */
-  .janela-miolo [data-rodape].flex > :not(.btn) {
+  .janela-miolo [data-rodape='linha'] > :not(.btn) {
     flex: 1 1 100%;
     margin: 0;
   }
-  .janela-miolo [data-rodape].flex > :not(.btn):empty {
+  .janela-miolo [data-rodape='linha'] > :not(.btn):empty {
     display: none;
   }
 }

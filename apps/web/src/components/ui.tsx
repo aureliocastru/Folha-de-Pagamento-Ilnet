@@ -535,7 +535,12 @@ function useRodapeAoAlcance(area: React.RefObject<HTMLElement | null>, ativo: bo
       }
       if (novo === marcado) return;
       marcado?.removeAttribute('data-rodape');
-      novo?.setAttribute('data-rodape', '');
+      // "linha": a própria linha de botões (flex), e não um bloco que a contém.
+      // É o CSS que a distingue — sem usar a classe `flex` num seletor, que o
+      // Tailwind copiaria para cada regra que a aplica.
+      if (novo) {
+        novo.setAttribute('data-rodape', getComputedStyle(novo).display === 'flex' ? 'linha' : '');
+      }
       marcado = novo;
     };
     // Um pequeno atraso junta as mudanças de um mesmo desenho numa só leitura.
