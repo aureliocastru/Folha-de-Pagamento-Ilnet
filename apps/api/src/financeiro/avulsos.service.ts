@@ -254,15 +254,46 @@ export class AvulsosService {
   /**
    * Muda o cadastro do fornecedor no IXC a partir desta lista.
    *
-   * Não toca no cadastro daqui de propósito: o nome fantasia é do fornecedor, a
+   * O nome fantasia não se copia para cá de propósito: ele é do fornecedor, a
    * lista o lê do IXC a cada abertura, e guardar uma cópia local só criaria
    * duas versões do mesmo apelido para divergirem.
+   *
+   * A chave PIX é o contrário: os cadastros daqui já têm cópia dela, e é da
+   * cópia que o pagamento sai. Trocada no IXC, troca em todos — deixar uma para
+   * trás é mandar dinheiro para a chave velha.
    */
   async editarFornecedorDoIxc(
     idFornecedorIxc: number,
-    mudancas: EdicaoDoFornecedor,
+    mudancas: EdicaoDoFornecedor & { chavePix?: string; tipoChavePix?: string },
   ): Promise<FornecedorNoIxc> {
-    return this.fornecedores.atualizarNoIxc(idFornecedorIxc, mudancas);
+    const { chavePix, tipoChavePix, ...cadastro } = mudancas;
+
+    if (chavePix !== undefined) {
+      const pix = await this.fornecedores.trocarPixNoIxc(
+        idFornecedorIxc,
+        chavePix,
+        tipoChavePix,
+      );
+      const onde = { where: { idFornecedorIxc }, data: pix };
+      await Promise.all([
+        this.prisma.beneficiarioAvulso.updateMany(onde),
+        this.prisma.funcionario.updateMany(onde),
+        this.prisma.diarista.updateMany(onde),
+      ]);
+    }
+
+    // Sem apelido no pedido não há o que gravar no fornecedor: o PUT de lá
+    // reescreve a linha inteira, e não se faz à toa.
+    if (cadastro.nomeFantasia !== undefined) {
+      return this.fornecedores.atualizarNoIxc(idFornecedorIxc, cadastro);
+    }
+    const atual = await this.fornecedores.buscarNoIxcPorId(idFornecedorIxc);
+    if (!atual) {
+      throw new NotFoundException(
+        `O fornecedor #${idFornecedorIxc} não existe no IXC.`,
+      );
+    }
+    return atual;
   }
 
   /**

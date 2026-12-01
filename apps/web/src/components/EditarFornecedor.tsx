@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
 import { api, mensagemErro } from '../lib/api';
-import type { CategoriaDespesa } from '../lib/types';
+import { tipoPelaChave } from '../lib/pix';
+import { TIPOS_CHAVE_PIX, type CategoriaDespesa } from '../lib/types';
 import { SeletorDeCategoria } from './SeletorDeCategoria';
 import { Aviso, Janela } from './ui';
 
@@ -20,15 +21,26 @@ export interface FornecedorParaEditar {
   categoriaId?: string | null;
 }
 
+/** O que a janela lê da aba "Dados bancários" do fornecedor. */
+interface PixDoFornecedor {
+  chavePix: string | null;
+  tipoChavePix: string | null;
+}
+
+/** O cadastro vale para toda cobrança, e o copia e cola é de uma só. */
+const TIPOS_DO_CADASTRO = TIPOS_CHAVE_PIX.filter(
+  (t) => t !== 'Código copia e cola',
+);
+
 /**
- * Edita o fornecedor: o nome fantasia, no próprio IXC, e a categoria padrão,
- * aqui. Abre da tela de Fornecedores e do lápis do "Lançar conta".
+ * Edita o fornecedor: a chave Pix e o nome fantasia, no próprio IXC, e a
+ * categoria padrão, aqui. Abre da tela de Fornecedores e do lápis do "Lançar
+ * conta".
  *
- * Do cadastro do IXC só o nome fantasia se escreve daqui — o resto está à vista
- * para conferir que é esta a pessoa antes de mexer no cadastro dela. Razão
- * social, documento e contato são o que identifica o fornecedor dentro do IXC
- * e mudam a vida de quem emite nota contra ele; o apelido, não: ele existe
- * justamente para quem procura a pessoa pelo nome de que se lembra.
+ * O resto do cadastro do IXC está à vista para conferir que é esta a pessoa
+ * antes de mexer no cadastro dela. Razão social, documento e contato são o que
+ * identifica o fornecedor dentro do IXC e mudam a vida de quem emite nota
+ * contra ele.
  *
  * A categoria padrão fica aqui porque o IXC não tem onde guardá-la.
  */
@@ -37,6 +49,7 @@ export function EditarFornecedor({
   modulo,
   onFechar,
   onSalvo,
+  onPixTrocado,
 }: {
   fornecedor: FornecedorParaEditar;
   /** De qual tela veio — decide a lista do cadastro daqui, se ele nascer agora. */
@@ -44,9 +57,41 @@ export function EditarFornecedor({
   onFechar: () => void;
   /** Gravou; a frase diz o que mudou. */
   onSalvo: (mensagem: string) => void;
+  /** A chave nova ficou valendo no IXC. */
+  onPixTrocado?: (pix: { chavePix: string; tipoChavePix: string }) => void;
 }) {
   const qc = useQueryClient();
   const id = fornecedor.idFornecedor;
+
+  /* A chave mora noutra tabela do IXC, e a lista não a traz: lê ao abrir. É a
+     mesma chave de cache do "Lançar conta". */
+  const banco = useQuery({
+    queryKey: ['fornecedor-ixc', id],
+    queryFn: async () =>
+      (await api.get<PixDoFornecedor | null>(`/fornecedores-ixc/${id}`)).data,
+    refetchOnMount: 'always',
+  });
+  /** Null enquanto ninguém mexeu: vale o que está no IXC. */
+  const [chaveDigitada, setChaveDigitada] = useState<string | null>(null);
+  const [tipoEscolhido, setTipoEscolhido] = useState<string | null>(null);
+  const chaveAtual = banco.data?.chavePix?.trim() ?? '';
+  const tipoAtual = banco.data?.tipoChavePix?.trim() ?? '';
+  const chave = chaveDigitada ?? chaveAtual;
+  const outraChave =
+    chaveDigitada !== null && chaveDigitada.trim() !== chaveAtual;
+  const tipo =
+    tipoEscolhido ?? (outraChave ? tipoPelaChave(chave) : tipoAtual);
+  const mudouPix =
+    !!chave.trim() &&
+    (outraChave || (tipoEscolhido !== null && tipoEscolhido !== tipoAtual));
+  const problemaNoPix =
+    outraChave && !chave.trim()
+      ? 'Para apagar a chave, use o IXC.'
+      : mudouPix && /^0002/.test(chave.trim())
+        ? 'Isso é um Pix copia e cola. Aqui vai a chave do fornecedor.'
+        : mudouPix && !tipo
+          ? 'Escolha o tipo da chave.'
+          : null;
 
   const categorias = useQuery({
     queryKey: ['categorias-despesa'],
@@ -81,6 +126,12 @@ export function EditarFornecedor({
 
   const salvar = useMutation({
     mutationFn: async () => {
+      // A chave primeiro: é a que decide para onde o dinheiro vai.
+      if (mudouPix) {
+        const pix = { chavePix: chave.trim(), tipoChavePix: tipo };
+        await api.patch(`/avulsos/fornecedores-ixc/${id}`, pix);
+        onPixTrocado?.(pix);
+      }
       if (mudouFantasia) {
         await api.patch(`/avulsos/fornecedores-ixc/${id}`, {
           nomeFantasia: fantasia,
@@ -93,14 +144,19 @@ export function EditarFornecedor({
         });
       }
     },
-    onSuccess: () => {
+    // Também quando dá erro: o que veio antes dele já pode ter sido gravado.
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: ['fornecedor-ixc', id] });
       void qc.invalidateQueries({ queryKey: ['fornecedores-ixc-avulsos'] });
       void qc.invalidateQueries({ queryKey: ['avulsos'] });
       void qc.invalidateQueries({ queryKey: ['categoria-do-fornecedor'] });
+    },
+    onSuccess: () => {
       const nomeDaCategoria = categorias.data?.find(
         (c) => c.id === categoriaId,
       )?.nome;
       const partes = [
+        !mudouPix ? null : `ficou com a chave Pix ${chave.trim()} no IXC`,
         !mudouFantasia
           ? null
           : fantasia.trim()
@@ -119,6 +175,63 @@ export function EditarFornecedor({
   return (
     <Janela titulo={`Editar — ${fornecedor.nome}`} onFechar={onFechar}>
       <div className="grid max-w-2xl grid-cols-1 gap-3">
+        <div>
+          <label className="rotulo" htmlFor="fornecedor-pix">
+            Chave Pix
+          </label>
+          <input
+            id="fornecedor-pix"
+            value={chave}
+            onChange={(e) => {
+              setChaveDigitada(e.target.value);
+              // Chave nova, tipo novo: volta a sair do formato dela.
+              setTipoEscolhido(null);
+            }}
+            disabled={!banco.isSuccess}
+            className="campo"
+            placeholder={
+              banco.isLoading ? 'Lendo do IXC…' : 'Sem chave no cadastro'
+            }
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+          />
+          {banco.isError && (
+            <p className="mt-1 text-sm text-rose-600">
+              Não consegui ler a chave no IXC. {mensagemErro(banco.error)}
+            </p>
+          )}
+          {problemaNoPix && (
+            <p className="mt-1 text-sm text-rose-600">{problemaNoPix}</p>
+          )}
+          {/* Conta lançada guarda a chave nela, e a troca aqui não a alcança. */}
+          {outraChave && !!chaveAtual && !!chave.trim() && (
+            <p className="mt-1 text-sm font-semibold text-amber-700 dark:text-amber-300">
+              Conta já lançada com a chave antiga não muda: troque nela também.
+            </p>
+          )}
+        </div>
+        <div>
+          <label className="rotulo" htmlFor="fornecedor-tipo-pix">
+            Tipo da chave
+          </label>
+          <select
+            id="fornecedor-tipo-pix"
+            value={tipo}
+            onChange={(e) => setTipoEscolhido(e.target.value)}
+            disabled={!banco.isSuccess || !chave.trim()}
+            className="campo"
+          >
+            <option value="" disabled>
+              {chave.trim() ? 'Escolha o tipo' : '—'}
+            </option>
+            {TIPOS_DO_CADASTRO.map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
         <div>
           <label className="rotulo">Categoria padrão</label>
           <SeletorDeCategoria
@@ -179,7 +292,11 @@ export function EditarFornecedor({
         <button
           type="button"
           onClick={() => salvar.mutate()}
-          disabled={(!mudouFantasia && !mudouCategoria) || salvar.isPending}
+          disabled={
+            (!mudouPix && !mudouFantasia && !mudouCategoria) ||
+            !!problemaNoPix ||
+            salvar.isPending
+          }
           className="btn btn-primario"
         >
           {salvar.isPending ? 'Salvando…' : 'Salvar'}

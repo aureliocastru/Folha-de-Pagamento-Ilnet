@@ -604,6 +604,27 @@ export function destinoDaChavePix(
 }
 
 /**
+ * As contas do fornecedor na ordem em que valem: as que têm chave PIX na
+ * frente e, entre elas, a marcada "Pagar preferencialmente nesta conta".
+ *
+ * A primeira é a que dá a chave — e é nela que a troca de chave se grava.
+ * Ler de uma linha e escrever em outra faria a tela mostrar a chave antiga
+ * logo depois de alguém trocá-la.
+ */
+export function ordenarContasDoPix<T extends Record<string, unknown>>(
+  linhas: T[],
+): T[] {
+  const peso = (linha: T) =>
+    (escolherPix(linha).chavePix ? 0 : 2) + (ehContaPrincipal(linha) ? 0 : 1);
+  return [...linhas].sort((a, b) => peso(a) - peso(b));
+}
+
+function ehContaPrincipal(linha: Record<string, unknown>): boolean {
+  const campo = colunaExistente([linha], CAMPOS_CONTA_PADRAO);
+  return !!campo && String(linha[campo] ?? '').trim().toUpperCase() === 'S';
+}
+
+/**
  * Consolida as linhas do grid de um fornecedor: prioriza a que tem PIX e
  * completa os campos que faltarem com as demais. Chave e tipo vêm sempre da
  * mesma linha — misturar as duas coisas seria pagar com o tipo errado.
@@ -611,9 +632,7 @@ export function destinoDaChavePix(
 export function consolidarDadosBancarios(
   linhas: Array<Record<string, unknown>>,
 ): DadosBancariosFornecedor {
-  const mapeadas = linhas.map(mapLinhaDadosBancarios);
-  const comPix = mapeadas.filter((l) => l.chavePix);
-  const ordenadas = [...comPix, ...mapeadas.filter((l) => !l.chavePix)];
+  const ordenadas = ordenarContasDoPix(linhas).map(mapLinhaDadosBancarios);
 
   const out: DadosBancariosFornecedor = {
     banco: null,

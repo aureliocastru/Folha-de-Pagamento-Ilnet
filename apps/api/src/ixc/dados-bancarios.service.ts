@@ -9,6 +9,7 @@ import {
   destinoDaChavePix,
   detectarCampoFornecedor,
   escolherPix,
+  ordenarContasDoPix,
   TABELAS_DADOS_BANCARIOS,
   type DadosBancariosFornecedor,
   type PreferenciaPix,
@@ -130,9 +131,12 @@ export class DadosBancariosService {
         sortorder: 'asc',
       });
 
+      // A linha desta pessoa que hoje dá a chave — a mesma que a leitura usa.
+      const existente = ordenarContasDoPix(doFornecedor.registros)[0];
+
       // Sem linha desta pessoa, qualquer outra serve de molde: o que se copia
       // dela são os nomes das colunas, nunca os valores.
-      const modelo = doFornecedor.registros[0] ?? (await this.umaLinha(tabela));
+      const modelo = existente ?? (await this.umaLinha(tabela));
       if (!modelo) {
         return {
           gravado: false,
@@ -167,8 +171,6 @@ export class DadosBancariosService {
       const codigoDoTipo = tipo
         ? (preferencia.codigosTipo[tipo] ?? tipo)
         : null;
-
-      const existente = doFornecedor.registros[0];
 
       /*
        * A linha vai inteira, e não só os campos que mudam.

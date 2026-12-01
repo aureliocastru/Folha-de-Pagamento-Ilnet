@@ -1541,6 +1541,14 @@ export function NovaDespesa({
           modulo="contas-pagar"
           onFechar={() => setEditandoFornecedor(false)}
           onSalvo={() => setEditandoFornecedor(false)}
+          // O campo que só repetia o cadastro acompanha a chave nova: senão a
+          // conta sairia com a antiga. Chave posta à mão para esta conta fica.
+          onPixTrocado={(pix) => {
+            if (!chavePix.trim() || chavePix.trim() === pixDoCadastro) {
+              setChavePix(pix.chavePix);
+              setTipoChavePix(pix.tipoChavePix);
+            }
+          }}
         />
       )}
 

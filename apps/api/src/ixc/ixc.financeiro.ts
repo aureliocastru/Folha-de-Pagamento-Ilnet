@@ -146,6 +146,10 @@ export function inferirTipoChavePix(chave?: string | null): TipoChavePix | null 
    */
   if (/^[0-9a-f]{32}$/i.test(s.replace(/-/g, ''))) return 'Aleatória';
 
+  // Escrito com a máscara de CPF, é CPF: o "619.…" parece DDD + 9 e viraria
+  // celular se só os dígitos fossem olhados.
+  if (/^\d{3}\.\d{3}\.\d{3}-\d{2}$/.test(s)) return 'CPF/CNPJ';
+
   const digitos = s.replace(/\D/g, '');
   if (digitos.length === 13 && digitos.startsWith('55')) return 'Celular';
   if (digitos.length === 11 && /^[1-9]{2}9/.test(digitos)) return 'Celular';

@@ -235,4 +235,9 @@ export class EditarFornecedorIxcDto {
    * o que cabe é ele, e a recusa dele sobe para a tela.
    */
   @IsOptional() @IsString() @MaxLength(150) nomeFantasia?: string;
+
+  /** A chave da aba "Dados bancários". Ausente = não mexer nela. */
+  @IsOptional() @IsString() @MaxLength(140) chavePix?: string;
+  /** Vazio = deduzir pelo formato da chave. */
+  @IsOptional() @IsString() @MaxLength(40) tipoChavePix?: string;
 }

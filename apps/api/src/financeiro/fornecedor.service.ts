@@ -1,4 +1,9 @@
-import { Injectable, Logger, NotFoundException } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  Logger,
+  NotFoundException,
+} from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { DadosBancariosService } from '../ixc/dados-bancarios.service';
 import { IxcClient } from '../ixc/ixc.client';
@@ -6,6 +11,7 @@ import {
   buildFornecedorPayload,
   inferirTipoChavePix,
   normalizarTipoChavePix,
+  type TipoChavePix,
 } from '../ixc/ixc.financeiro';
 import {
   CAMPOS_DOC_FORNECEDOR,
@@ -548,6 +554,66 @@ export class FornecedorService {
   }
 
   /**
+   * Troca a chave PIX do fornecedor, pedida na janela de Editar. Ao contrário
+   * de `espelharPixNoIxc`, aqui a chave é o que se veio fazer: não deu, é erro.
+   *
+   * E o "ok" do IXC não basta: ele pode aceitar a gravação e continuar valendo
+   * outra chave (um código de tipo que ele não reconhece deixa a antiga na
+   * frente). Por isso relê, e só confirma se o que paga é o que se pediu.
+   */
+  async trocarPixNoIxc(
+    idFornecedor: number,
+    chavePix: string,
+    tipoPedido?: string | null,
+  ): Promise<{ chavePix: string; tipoChavePix: TipoChavePix }> {
+    const chave = chavePix.trim();
+    if (!chave) {
+      throw new BadRequestException('Para apagar a chave Pix, use o IXC.');
+    }
+    // O copia e cola é de uma cobrança só, e o cadastro vale para todas.
+    if (/^0002/.test(chave)) {
+      throw new BadRequestException(
+        'Isso é um Pix copia e cola. No cadastro vai a chave do fornecedor.',
+      );
+    }
+    const tipo =
+      normalizarTipoChavePix(tipoPedido) ?? inferirTipoChavePix(chave);
+    if (!tipo || tipo === 'Código copia e cola') {
+      throw new BadRequestException('Escolha o tipo da chave Pix.');
+    }
+
+    const cfg = await this.config.obter();
+    const r = await this.dadosBancarios.gravarPix(
+      idFornecedor,
+      chave,
+      tipo,
+      cfg.fornecedorTabelaBanco,
+    );
+    if (!r.gravado) {
+      throw new BadRequestException(
+        `O IXC não gravou a chave Pix: ${r.motivo ?? 'motivo desconhecido'}`,
+      );
+    }
+
+    const ficou = await this.dadosBancarios.doFornecedor(
+      idFornecedor,
+      cfg.fornecedorTabelaBanco,
+    );
+    if (!mesmaChave(ficou.chavePix, chave) || ficou.tipoChavePix !== tipo) {
+      this.logger.warn(
+        `Fornecedor #${idFornecedor}: a chave relida do IXC não é a gravada ` +
+          `(tipo pedido ${tipo}, tipo lido ${ficou.tipoChavePix ?? 'nenhum'})`,
+      );
+      throw new BadRequestException(
+        'O IXC respondeu, mas a chave nova não ficou valendo. Confira a aba ' +
+          'Dados bancários do fornecedor no IXC antes de pagar.',
+      );
+    }
+    this.logger.log(`Chave PIX do fornecedor #${idFornecedor} trocada (${tipo})`);
+    return { chavePix: chave, tipoChavePix: tipo };
+  }
+
+  /**
    * Espelha a chave PIX na aba "Dados bancários" do fornecedor no IXC. É o que
    * faz o próximo pagamento não precisar da chave digitada de novo — e o que
    * deixa a tela de contas a pagar do IXC preencher sozinha quando alguém
@@ -835,6 +901,18 @@ function fornecedorAtivoDoIxc(
     chavePix: null,
     tipoChavePix: null,
   };
+}
+
+/**
+ * A mesma chave, ainda que o IXC a tenha devolvido com outra pontuação. No
+ * e-mail ponto e hífen são parte do endereço, e só a caixa não conta.
+ */
+function mesmaChave(lida: string | null, pedida: string): boolean {
+  const limpa = (s: string) =>
+    s.includes('@')
+      ? s.trim().toLowerCase()
+      : s.replace(/[^0-9a-z]/gi, '').toLowerCase();
+  return !!lida && limpa(lida) === limpa(pedida);
 }
 
 /** Dígitos do CPF/CNPJ de um fornecedor cru, seja qual for o nome da coluna. */

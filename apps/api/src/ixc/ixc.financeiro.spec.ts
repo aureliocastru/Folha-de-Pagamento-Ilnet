@@ -300,6 +300,10 @@ describe('inferirTipoChavePix', () => {
     );
   });
 
+  it('com a máscara de CPF é CPF, mesmo começando como DDD + 9', () => {
+    expect(inferirTipoChavePix('619.111.222-33')).toBe('CPF/CNPJ');
+  });
+
   it('sem chave, sem tipo', () => {
     expect(inferirTipoChavePix('')).toBeNull();
     expect(inferirTipoChavePix(null)).toBeNull();
