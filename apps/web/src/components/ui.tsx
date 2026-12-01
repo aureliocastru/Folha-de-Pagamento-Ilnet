@@ -398,7 +398,11 @@ function useCampoNoMeio(area: React.RefObject<HTMLElement | null>) {
         const folga = 12;
         const a = alvo.getBoundingClientRect();
         const m = el.getBoundingClientRect();
-        if (a.bottom > m.bottom - folga) el.scrollTop += a.bottom - m.bottom + folga;
+        // Os botões grudados no pé cobrem o que está embaixo deles: o campo
+        // tem de aparecer acima deles, e não por trás.
+        const rodape = el.querySelector<HTMLElement>('[data-rodape]');
+        const fundo = rodape ? Math.min(m.bottom, rodape.getBoundingClientRect().top) : m.bottom;
+        if (a.bottom > fundo - folga) el.scrollTop += a.bottom - fundo + folga;
         else if (a.top < m.top + folga) el.scrollTop -= m.top + folga - a.top;
       }, 320);
     };
@@ -408,6 +412,157 @@ function useCampoNoMeio(area: React.RefObject<HTMLElement | null>) {
       el.removeEventListener('focusin', aoFocar);
     };
   }, [area]);
+}
+
+/**
+ * Os botões de uma janela do celular ficam ao alcance do polegar (pedido do
+ * dono, 01/12/2026: "o botão de pagar fica em baixo, e o de OK da tela seguinte
+ * é lá em cima").
+ *
+ * Quase toda janela termina numa linha de botões escrita ali mesmo, no fim do
+ * que ela mostra — e numa janela comprida essa linha só aparece depois de rolar
+ * até o fim. Em vez de mexer nas cem janelas, a casca procura essa linha e a
+ * marca com `data-rodape`; o CSS (`index.css`, "Os botões da janela") a gruda
+ * no pé do balão, sempre à vista. A marca é um atributo, e não uma classe, para
+ * o React não a apagar quando redesenha o botão.
+ *
+ * A linha é reconhecida pelo que ela é, e não por onde está escrita: um bloco
+ * no fim da janela com botões `.btn`, curto, e sem nada que se preencha, lista
+ * ou tabela dentro. Um cartão de lista com "Excluir" não passa — ele tem texto
+ * demais, e grudá-lo no pé faria um cartão cobrir os outros.
+ */
+const BOTAO = 'button.btn, a.btn';
+const NAO_E_RODAPE =
+  'input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="button"]):not([type="submit"]), textarea, select, table, ul, ol, img, canvas';
+const TEXTO_CORRIDO = new Set(['SPAN', 'P', 'SMALL', 'LABEL', 'STRONG', 'EM', 'B', 'SVG', 'BR']);
+
+function aVista(el: Element): el is HTMLElement {
+  return el instanceof HTMLElement && el.offsetHeight > 0;
+}
+
+/** Só botões, avisos curtos e, no máximo, outra linha de botões por dentro. */
+function soBotoes(el: HTMLElement): boolean {
+  return [...el.children].every((f) => {
+    if (f.matches(BOTAO) || TEXTO_CORRIDO.has(f.tagName.toUpperCase())) return true;
+    return f instanceof HTMLElement && f.tagName === 'DIV' && !!f.querySelector(BOTAO) && soBotoes(f);
+  });
+}
+
+/**
+ * Uma caixa à vista — borda ou fundo próprios: o cartão de uma lista, o quadro
+ * de resumo. Os botões que moram dentro dela são dela ("Editar", "Excluir" do
+ * último item), e não os da janela; entrar ali grudaria o último cartão no pé.
+ */
+function ehCaixa(el: HTMLElement): boolean {
+  const e = getComputedStyle(el);
+  const comBorda = parseFloat(e.borderTopWidth) > 0 && e.borderTopStyle !== 'none';
+  const comFundo = e.backgroundColor !== 'rgba(0, 0, 0, 0)' && e.backgroundColor !== 'transparent';
+  return comBorda || comFundo;
+}
+
+function pareceRodape(el: HTMLElement): boolean {
+  return (
+    !!el.querySelector(BOTAO) &&
+    !el.querySelector(NAO_E_RODAPE) &&
+    el.offsetHeight <= 150 &&
+    soBotoes(el)
+  );
+}
+
+/**
+ * O bloco de botões que fecha o que a janela mostra, ou `null`.
+ *
+ * Desce pelo último filho enquanto o bloco ainda tem campos ou conteúdo além
+ * dos botões: o primeiro bloco da descida que é só botões é a linha. Descer até
+ * o mais alto que serve importa — o `sticky` só anda dentro do pai, e um pai
+ * pequeno não deixaria a linha acompanhar a rolagem.
+ */
+export function acharRodape(miolo: HTMLElement): HTMLElement | null {
+  let pai: HTMLElement = miolo;
+  for (let nivel = 0; nivel < 6; nivel++) {
+    let desce: HTMLElement | null = null;
+    for (const c of [...pai.children].filter(aVista).slice(-3).reverse()) {
+      // Um botão solto no fim (largura toda) não é uma linha: fica onde está.
+      if (c.matches(BOTAO)) return null;
+      if (pareceRodape(c)) return c;
+      if (c.querySelector(BOTAO)) {
+        if (ehCaixa(c)) return null;
+        desce = c;
+        break;
+      }
+      // Um aviso curto depois dos botões não os esconde; conteúdo, sim.
+      if (c.offsetHeight > 140 || c.querySelector(NAO_E_RODAPE)) return null;
+    }
+    if (!desce) return null;
+    pai = desce;
+  }
+  return null;
+}
+
+/** O que abre o teclado ou um seletor do aparelho. Caixa de marcar não. */
+const CAMPO_DE_TECLADO =
+  'textarea, select, input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]):not([type="file"]):not([type="button"]):not([type="submit"]):not([type="range"])';
+
+function useRodapeAoAlcance(area: React.RefObject<HTMLElement | null>, ativo: boolean) {
+  useLayoutEffect(() => {
+    const el = area.current;
+    if (!el || !ativo) return;
+    let marcado: HTMLElement | null = null;
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    /*
+     * Onde o balão encosta: no pé, quando a janela já está pronta (tem a linha
+     * de botões) e nada nela abre o teclado — o resultado de um pagamento, a
+     * confirmação, o próprio "Pagar". Sem isso, "Fechar" ficava no alto, longe
+     * do botão que acabou de ser apertado no pé da tela.
+     *
+     * Vale até o primeiro toque dentro da janela. Depois a posição trava: uma
+     * caixa de marcar que faz nascer um campo ("Já foi paga" → "Valor pago")
+     * não pode levar a janela de um canto ao outro debaixo do dedo.
+     */
+    const fundo = el.closest<HTMLElement>('.janela-fundo');
+    let travada = false;
+    const travar = () => {
+      travada = true;
+    };
+    fundo?.addEventListener('pointerdown', travar, true);
+    fundo?.addEventListener('focusin', travar, true);
+    const atualizar = () => {
+      espera = undefined;
+      const novo = acharRodape(el);
+      if (!travada && fundo) {
+        const noPe = !!novo && !el.querySelector(CAMPO_DE_TECLADO);
+        fundo.setAttribute('data-ancora', noPe ? 'baixo' : 'cima');
+      }
+      if (novo === marcado) return;
+      marcado?.removeAttribute('data-rodape');
+      novo?.setAttribute('data-rodape', '');
+      marcado = novo;
+    };
+    // Um pequeno atraso junta as mudanças de um mesmo desenho numa só leitura.
+    const agendar = () => {
+      if (espera === undefined) espera = setTimeout(atualizar, 30);
+    };
+    atualizar();
+    // O que a janela desenha, tira ou esconde depois (a mensagem de erro, o
+    // passo seguinte do assistente) pode mudar qual é a última linha. O filtro
+    // deixa o próprio `data-rodape` de fora: marcar não pode disparar outra volta.
+    const observador = new MutationObserver(agendar);
+    observador.observe(el, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style', 'class', 'hidden'],
+    });
+    window.addEventListener('resize', agendar);
+    return () => {
+      clearTimeout(espera);
+      observador.disconnect();
+      window.removeEventListener('resize', agendar);
+      fundo?.removeEventListener('pointerdown', travar, true);
+      fundo?.removeEventListener('focusin', travar, true);
+      marcado?.removeAttribute('data-rodape');
+    };
+  }, [area, ativo]);
 }
 
 /** As janelas abertas, da de baixo para a de cima. */
@@ -463,6 +618,7 @@ export function Janela({
   /** A área que rola dentro da folha: é nela que o campo em foco se centraliza. */
   const miolo = useRef<HTMLDivElement>(null);
   useCampoNoMeio(miolo);
+  useRodapeAoAlcance(miolo, celular);
   /** Alguém mexeu em algum campo daqui de dentro? */
   const mexido = useRef(false);
 
@@ -567,7 +723,7 @@ export function Janela({
           alto, o teclado sobe para o espaço vazio de baixo, o balão só encurta
           pelo pé e a tela não sai do lugar.
         */
-        className={`fixed inset-0 z-50 flex flex-col justify-start bg-black/80 px-3 backdrop-blur-sm ${
+        className={`janela-fundo fixed inset-0 z-50 flex flex-col bg-black/80 px-3 backdrop-blur-sm ${
           teclado
             ? 'py-3'
             : 'pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))]'
@@ -579,7 +735,7 @@ export function Janela({
           aria-label={titulo}
           onInput={marcarMexido}
           onChange={marcarMexido}
-          className={`surgir flex flex-col rounded-2xl border border-tinta-100 bg-papel shadow-2xl ${
+          className={`janela-balao surgir flex flex-col rounded-2xl border border-tinta-100 bg-papel shadow-2xl ${
             teclado ? 'max-h-full' : 'max-h-[88dvh]'
           }`}
         >
@@ -592,7 +748,7 @@ export function Janela({
               tabela — rola dentro da própria moldura. */}
           <div
             ref={miolo}
-            className="rolagem-fina min-h-0 flex-1 overflow-y-auto overflow-x-clip px-4 py-4"
+            className="janela-miolo rolagem-fina min-h-0 flex-1 overflow-y-auto overflow-x-clip px-4 py-4"
           >
             {children}
           </div>

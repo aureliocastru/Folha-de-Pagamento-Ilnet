@@ -1207,6 +1207,69 @@
   @apply px-4 py-3 text-[15px];
 }
 
+/*
+ * --- Os botões da janela, ao alcance do polegar (celular) ---
+ *
+ * O dono reclamou em 01/12/2026: apertava "Pagar" no pé da tela e o "OK" da
+ * janela seguinte estava lá em cima. Duas regras, as duas valem para toda
+ * `Janela` (são as classes que a casca dela já tem):
+ *
+ * 1. **A linha de botões gruda no pé do balão.** `acharRodape` (em `ui.tsx`)
+ *    marca a linha com `data-rodape`; aqui ela fica sempre à vista, mesmo numa
+ *    janela comprida que rola, e os botões crescem para dividir a largura —
+ *    "Fechar" sozinho vira um botão da largura da tela, que o polegar acerta
+ *    sem mirar. A margem negativa devolve o respiro que o miolo tem em volta,
+ *    para a linha não pular quando a rolagem a encosta no pé.
+ *
+ * 2. **Janela em que não se digita encosta no pé.** O resultado do pagamento,
+ *    a confirmação, o próprio "Pagar": nenhum abre teclado, então o balão fica
+ *    embaixo — onde estava o botão que acabou de ser apertado. Com campo (que
+ *    abre teclado ou seletor) ele continua no alto, como desde 12/11/2026: no
+ *    pé, cada campo tocado faria o balão pular para cima do teclado.
+ *    A caixa de marcar não conta como campo: ela não abre nada.
+ */
+@media (max-width: 767px) {
+  .janela-fundo {
+    justify-content: flex-start;
+  }
+  /* Quem decide é `useRodapeAoAlcance` (ui.tsx): pronta, com botões e sem campo. */
+  .janela-fundo[data-ancora='baixo'] {
+    justify-content: flex-end;
+  }
+
+  .janela-miolo [data-rodape] {
+    position: sticky;
+    /* O `sticky` mede pela área de dentro do miolo, e não pela borda dele: sem
+       isto o conteúdo aparecia na faixa de 16px entre a linha e o pé do balão. */
+    bottom: -1rem;
+    z-index: 5;
+    margin: 1rem -1rem -1rem;
+    padding: 0.75rem 1rem;
+    background: rgb(var(--papel));
+    border-top: 1px solid rgb(var(--tinta-100));
+  }
+  .janela-miolo [data-rodape].flex {
+    flex-wrap: wrap;
+    justify-content: stretch;
+    gap: 0.5rem;
+  }
+  /* Cada botão ocupa o que o texto dele pede e divide a sobra: "Cancelar" e
+     "Salvar" lado a lado; um rótulo comprido ("Pagar R$ 12.229,85 pelo banco")
+     não cabe ao lado e desce para a linha de baixo, a que o polegar alcança. */
+  .janela-miolo [data-rodape].flex > .btn {
+    flex: 1 1 auto;
+  }
+  /* A frase que acompanha os botões ("2 contas, uma de cada vez") ganha a
+     linha de cima, e os botões ficam todos juntos embaixo. */
+  .janela-miolo [data-rodape].flex > :not(.btn) {
+    flex: 1 1 100%;
+    margin: 0;
+  }
+  .janela-miolo [data-rodape].flex > :not(.btn):empty {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
