@@ -1,4 +1,4 @@
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Suspense, useEffect, useState, type ReactNode } from 'react';
 import { Link, Navigate, NavLink, Outlet, useNavigate, useParams } from 'react-router-dom';
 import {
@@ -25,7 +25,7 @@ import {
   STATUS_APR_TOM,
 } from '../../lib/status';
 import type { MinhasOs, OsAberta } from '../../lib/os';
-import type { AprResumo } from '../../lib/types';
+import type { Apr, AprResumo } from '../../lib/types';
 import {
   FormularioDeAbastecimento,
   type DadosDoAbastecimento,
@@ -345,15 +345,17 @@ export function CampoAprs() {
   });
 
   const aprs = lista.data ?? [];
+  const emExecucao = aprs.filter(emExecucaoAgora);
   const rascunhos = aprs.filter((a) => a.status === 'RASCUNHO');
-  const resto = aprs.filter((a) => a.status !== 'RASCUNHO');
+  const resto = aprs.filter((a) => a.status !== 'RASCUNHO' && !emExecucaoAgora(a));
 
+  // O que está em andamento vem antes do que falta começar: com muita OS na
+  // caixa, a lista "A preencher" empurrava a APR do serviço em curso para o
+  // fim da tela, justo quando o técnico precisa dela para encerrar.
   return (
     <div className="space-y-6">
       <VoltarAoInicio />
-      {tecnico ? (
-        <AprsDasMinhasOs />
-      ) : (
+      {!tecnico && (
         <button
           type="button"
           onClick={() => navigate('/campo/nova')}
@@ -372,6 +374,17 @@ export function CampoAprs() {
         </p>
       )}
 
+      {emExecucao.length > 0 && (
+        <section>
+          <h2 className="eyebrow mb-2">Em execução · {emExecucao.length}</h2>
+          <div className="space-y-2">
+            {emExecucao.map((a) => (
+              <CartaoEmExecucao key={a.id} apr={a} />
+            ))}
+          </div>
+        </section>
+      )}
+
       {rascunhos.length > 0 && (
         <section>
           <h2 className="eyebrow mb-2">Em preenchimento</h2>
@@ -382,6 +395,8 @@ export function CampoAprs() {
           </div>
         </section>
       )}
+
+      {tecnico && <AprsDasMinhasOs />}
 
       {resto.length > 0 && (
         <section>
@@ -454,6 +469,81 @@ function AprsDasMinhasOs() {
         ))}
       </div>
     </section>
+  );
+}
+
+/** Liberada e ainda não encerrada: o serviço está acontecendo. */
+function emExecucaoAgora(a: AprResumo): boolean {
+  return a.status === 'LIBERADA' && !a.fimEm;
+}
+
+/**
+ * A APR do serviço em curso, com o "Encerrar" no próprio cartão: no fim do
+ * serviço o técnico encerra daqui, sem abrir a APR. Tocar no resto do cartão
+ * abre a APR, para prorrogar ou mandar o PDF à OS.
+ */
+function CartaoEmExecucao({ apr }: { apr: AprResumo }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const encerrar = useMutation({
+    mutationFn: async () => (await api.post<Apr>(`/apr/${apr.id}/encerrar`, {})).data,
+    onSuccess: (encerrada) => {
+      qc.setQueryData(['apr', apr.id], encerrada);
+      void qc.invalidateQueries({ queryKey: ['aprs'] });
+    },
+  });
+
+  function pedirEncerrar() {
+    // Encerrada, a APR não se prorroga nem se cancela: um toque sem querer
+    // na lista não pode fechar o serviço que ainda está acontecendo.
+    if (confirm(`Encerrar a APR nº ${apr.numero}? É o fim do serviço: depois disso ela não se prorroga.`)) {
+      encerrar.mutate();
+    }
+  }
+
+  return (
+    <div className="card border-emerald-200 p-4 dark:border-emerald-500/30">
+      <button
+        type="button"
+        onClick={() => navigate(`/campo/${apr.id}`)}
+        className="block w-full text-left"
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <Selo tom="pago" ponto>
+            Em execução
+          </Selo>
+          <Selo tom={GRAVIDADE_TOM[apr.gravidade]} pequeno>
+            {GRAVIDADE_LABEL[apr.gravidade]}
+          </Selo>
+          {apr.prorrogacoes > 0 && (
+            <Selo tom="atencao" pequeno>
+              {apr.prorrogacoes}ª prorrogação
+            </Selo>
+          )}
+          {apr.osIxcId && !apr.naOs && (
+            <Selo tom="erro" pequeno>
+              PDF fora da OS
+            </Selo>
+          )}
+          <span className="ml-auto text-[11px] text-tinta-400">APR nº {apr.numero}</span>
+        </div>
+        <p className="mt-2 text-[15px] font-semibold leading-snug text-tinta-900">{apr.local}</p>
+        <p className="mt-0.5 text-[12px] text-tinta-500">
+          {apr.osIxcId ? `OS ${apr.osIxcId} · ` : ''}início {formatDataHora(apr.inicioEm)}
+        </p>
+      </button>
+      {encerrar.isError && (
+        <p className="mt-2 text-[12px] text-rose-600 dark:text-rose-300">{mensagemErro(encerrar.error)}</p>
+      )}
+      <button
+        type="button"
+        onClick={pedirEncerrar}
+        disabled={encerrar.isPending}
+        className="btn btn-pagar mt-3 w-full justify-center py-3"
+      >
+        {encerrar.isPending ? 'Encerrando…' : 'Encerrar a APR'}
+      </button>
+    </div>
   );
 }
 
