@@ -538,8 +538,8 @@ export class PagamentosNoBancoService {
     throw new BadRequestException({
       codigo: 'GUIA_SEM_PIX',
       message:
-        'Guia paga pelo Pix dela: o ModoBank não paga DARF, DAS, DARE ou conta de consumo ' +
-        'pelo código de barras. Mande o PDF da guia ou leia o QR Code Pix dela.',
+        'O ModoBank só paga DARF, DAS, DARE ou conta de consumo pelo QR Code Pix, e nem ' +
+        'toda guia tem. Sem QR, pague por outro banco e dê a baixa na conta de onde saiu.',
     });
   }
 

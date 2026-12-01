@@ -5,13 +5,17 @@ import { Aviso } from './ui';
 
 /**
  * A guia que o banco não paga pelo código de barras — DARF, DAS, DARE, conta
- * de consumo —, paga pelo QR Code Pix dela.
+ * de consumo —, paga pelo QR Code Pix dela, quando ela tem um.
  *
  * A API do ModoBank só paga boleto bancário e Pix; a guia de arrecadação ela
- * recusa. Toda guia de setembro/2026 trazia o QR Pix impresso, e ele paga.
- * Aqui ele entra pelo PDF da guia (o QR é lido do desenho da página, em
+ * recusa. Aqui o QR entra pelo PDF da guia (é lido do desenho da página, em
  * segundos) ou pela câmera, vai para a chave Pix da conta, e a prévia do banco
  * roda de novo — agora como Pix.
+ *
+ * Nem toda guia traz o QR: as de setembro/2026 traziam, o DARE do parcelamento
+ * da SEFAZ-MA de novembro/2026 veio só com o código de barras. Essa se paga
+ * por fora, e a janela tem de dizer como dar a baixa — senão vira beco sem
+ * saída, com o botão de pagar apagado.
  */
 export function PixDaGuia({
   idFnApagar,
@@ -41,9 +45,7 @@ export function PixDaGuia({
       const { lerPixDoArquivo } = await import('../lib/ocr-pdf');
       const pix = await lerPixDoArquivo(arquivo);
       if (!pix) {
-        setErro(
-          'Não achei QR Code Pix nesse arquivo. Confira se é a guia certa, ou leia o QR com a câmera.',
-        );
+        setErro('Não achei QR Code Pix nesse arquivo.');
         return;
       }
       await gravar(pix);
@@ -69,8 +71,7 @@ export function PixDaGuia({
   return (
     <Aviso tom="atencao">
       <p className="mb-2">
-        Esta guia se paga pelo <strong>QR Code Pix</strong> dela — o banco não paga guia pelo
-        código de barras.
+        O banco só paga guia pelo <strong>QR Code Pix</strong>, e nem toda guia tem.
       </p>
       <div className="flex flex-wrap gap-2">
         <label className={`btn btn-primario cursor-pointer ${etapa ? 'pointer-events-none opacity-60' : ''}`}>
@@ -99,6 +100,10 @@ export function PixDaGuia({
         )}
       </div>
       {erro && <p className="mt-2 text-sm text-rose-600">{erro}</p>}
+      <p className="mt-2">
+        <strong>Sem QR?</strong> Pague por outro banco e, em <strong>Conta de Pagamento</strong>,
+        escolha de onde saiu para dar a baixa.
+      </p>
       {camera && (
         <LeitorDeCodigo alvo="pix" onLido={(c) => void daCamera(c)} onFechar={() => setCamera(false)} />
       )}
