@@ -214,6 +214,8 @@ export interface MaterialDaVan {
 export interface OsAberta {
   os: OsNaLista & { mensagem: string | null; contratoId: number; clienteId: number };
   tecnico: { nome: string; almox: { id: number; nome: string } };
+  /** O almoxarifado ILNET, a outra escolha da retirada. Null quando não está liberado. */
+  almoxDaBase: { id: number; nome: string } | null;
   paraRetirar: ComodatoParaRetirar[];
   paraInstalar: AparelhoParaInstalar[];
   /** A base ainda não marcou nenhum modelo como aparelho de cliente. */
@@ -352,7 +354,12 @@ export interface Recolhido extends ItemDeOs {
   cliente: string | null;
   tecnicoId: string;
   dias: number;
+  /** O técnico mandou direto para o ILNET: no IXC já está lá, receber só confirma a chegada. */
+  jaNaBase: boolean;
 }
+
+/** Para onde vai, no IXC, o aparelho retirado: a van do técnico ou o almoxarifado ILNET. */
+export type DestinoDaRetirada = 'TECNICO' | 'BASE';
 
 export interface ResultadoDoRecebimento {
   recebidos: number;

@@ -457,6 +457,69 @@ export function montarComodatoNaOs(
   };
 }
 
+/** O contrato que recebe a peça, fora de OS: a conferência acertando o comodato. */
+export interface ContratoParaComodato {
+  contratoId: number;
+  /** O login do contrato, quando há — liga a peça à conexão do cliente. */
+  loginId: number;
+  filialId: number;
+  /** De onde a peça sai: o almoxarifado da base. */
+  almoxId: number;
+  /** "DD/MM/AAAA". */
+  dia: string;
+}
+
+/**
+ * O corpo do `POST /cliente_contrato_comodato` ("Contratos › Comodato ›
+ * Comodato - Patrimônio (inserir)"): a peça sai do almoxarifado e fica em
+ * comodato no contrato, sem OS — é a aba Comodato do contrato, na tela do IXC.
+ * Pedido de 03/12/2026: quem confere a OS põe ali o aparelho que faltou no
+ * contrato, tirado do almoxarifado ILNET.
+ *
+ * Os campos são os do comodato pela OS (`montarComodatoNaOs`), sem a OS. E,
+ * como lá, **o `tipo` da documentação está errado**: o exemplo manda
+ * `"tipo": "E"`, mas as linhas emprestadas desta base (lidas em 03/12/2026,
+ * `cliente_contrato_comodato` com `status_comodato` E) têm `tipo: "S"` — a
+ * saída da peça; "E" é a linha da devolução, com `status_comodato` B.
+ */
+export function montarComodatoNoContrato(
+  contrato: ContratoParaComodato,
+  produto: ProdutoParaOs,
+  peca: PecaParaOs,
+): Record<string, unknown> {
+  return {
+    id_contrato: id(contrato.contratoId, 'o contrato — sem ele não há onde pôr o comodato'),
+    id_login: contrato.loginId > 0 ? String(contrato.loginId) : '',
+    id_patrimonio: id(peca.patrimonioId, 'a peça'),
+    id_produto: id(produto.id, 'o produto'),
+    descricao: produto.descricao.slice(0, 200),
+    data: contrato.dia,
+    id_unidade: id(produto.unidadeId, 'a unidade'),
+    id_almox: id(contrato.almoxId, 'o almoxarifado de onde a peça sai'),
+    filial_id: id(contrato.filialId, 'a filial'),
+    qtde_saida: qtdeParaIxc(1),
+    valor_unitario: valor(produto.valorUnitario),
+    pcomissao: '',
+    pdesconto: '',
+    vdesconto: '',
+    valor_total: valor(produto.valorUnitario),
+    status_comodato: 'E',
+    id_devolucao: '',
+    quantidade: '',
+    patrimonio: peca.numeroPatrimonial ?? '',
+    mac: peca.mac ?? '',
+    numero_serie: peca.numeroSerie ?? '',
+    numero_patrimonial: peca.numeroPatrimonial ?? '',
+    id_classificacao_tributaria: id(produto.classificacaoFiscal, 'a classificação fiscal'),
+    tipo: 'S',
+    estoque: produto.controlaEstoque ? 'S' : 'N',
+    unidade_sigla: produto.unidadeSigla,
+    fator_conversao: '1.000000000',
+    id_equipamento_tv: '',
+    tipo_produto: 'P',
+  };
+}
+
 /**
  * O corpo do `POST /baixar_comodato_23069` ("Baixar Comodato do Contrato ›
  * Outros Almoxarifados"): a linha de comodato é baixada e a peça volta para o

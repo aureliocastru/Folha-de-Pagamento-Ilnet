@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import type { ItemDeOs } from '@prisma/client';
 import { AlmoxarifadosService } from '../almoxarifado/almoxarifados.service';
-import { ehAlmoxForaDaCasa, numeroDoIxc } from '../almoxarifado/estoque.mapper';
+import { ehAlmoxDaBase, ehAlmoxForaDaCasa, numeroDoIxc } from '../almoxarifado/estoque.mapper';
 import { EstoqueService } from '../almoxarifado/estoque.service';
 import { situacaoDaPeca } from '../almoxarifado/mover-tudo';
 import {
@@ -26,6 +26,11 @@ export interface RecolhidoNaTela extends ItemNaTela {
   tecnicoId: string;
   /** Há quantos dias saiu do cliente. */
   dias: number;
+  /**
+   * O técnico mandou direto para o ILNET: no IXC a peça já está lá, e receber
+   * só confirma que ela chegou — não há o que transferir.
+   */
+  jaNaBase: boolean;
 }
 
 /** O que o recebimento fez com cada aparelho. */
@@ -53,6 +58,10 @@ interface Quem {
  * A divergência — o aparelho que o IXC não tinha no contrato — também passa
  * por aqui, mas sem transferência: não há o que mover no IXC. A base olha,
  * acerta o que for no IXC, e marca como recebido.
+ *
+ * A retirada que o técnico mandou direto para o ILNET (pedido de 03/12/2026)
+ * também: no IXC a peça já está lá, mas no carro dele até entregar. Receber
+ * só confirma a chegada — a não ser que a base escolha outro destino.
  */
 @Injectable()
 export class RecolhidosService {
@@ -88,6 +97,7 @@ export class RecolhidosService {
       cliente: i.registro.cliente,
       tecnicoId: i.tecnicoId,
       dias: Math.floor((agora - (i.gravadoEm ?? i.createdAt).getTime()) / 86_400_000),
+      jaNaBase: i.tipo === 'RETIRADO' && ehAlmoxDaBase(i.almoxarifado),
     }));
   }
 
@@ -132,11 +142,20 @@ export class RecolhidosService {
       }
     }
 
-    // A divergência e o "sem transferir" só se marcam.
+    // A divergência e o "sem transferir" só se marcam. O que já está onde
+    // deve ficar também: a retirada que foi direto para o ILNET, sem outro
+    // destino escolhido (ou com ele mesmo).
+    const jaNoDestino = (i: ItemDeOs) =>
+      pedido.destinoAlmoxId ? i.almoxId === pedido.destinoAlmoxId : ehAlmoxDaBase(i.almoxarifado);
     const soMarcar = receber.filter((i) => pedido.semTransferir || i.tipo === 'DIVERGENCIA');
-    const transferir = receber.filter((i) => !soMarcar.includes(i));
+    const ficam = receber.filter((i) => !soMarcar.includes(i) && jaNoDestino(i));
+    const transferir = receber.filter((i) => !soMarcar.includes(i) && !ficam.includes(i));
     for (const i of soMarcar) {
       await this.marcarRecebido(i.id, quem, null);
+      resultado.recebidos += 1;
+    }
+    for (const i of ficam) {
+      await this.marcarRecebido(i.id, quem, { id: i.almoxId, nome: i.almoxarifado, transferenciaId: null });
       resultado.recebidos += 1;
     }
 
@@ -309,7 +328,7 @@ export class RecolhidosService {
   private async marcarRecebido(
     itemId: string,
     quem: Quem,
-    destino: { id: number; nome: string; transferenciaId: number } | null,
+    destino: { id: number; nome: string; transferenciaId: number | null } | null,
   ): Promise<void> {
     await this.prisma.itemDeOs.update({
       where: { id: itemId },

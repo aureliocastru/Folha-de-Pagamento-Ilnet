@@ -16,7 +16,7 @@ import {
   type RegistroDeOs,
 } from '@prisma/client';
 import { ComodatoService } from '../almoxarifado/comodato.service';
-import { numeroDoIxc } from '../almoxarifado/estoque.mapper';
+import { ehAlmoxDaBase, NOME_DO_ALMOX_DA_BASE, numeroDoIxc } from '../almoxarifado/estoque.mapper';
 import { EstoqueService } from '../almoxarifado/estoque.service';
 import { situacaoDaPeca } from '../almoxarifado/mover-tudo';
 import { hojeParaIxc } from '../almoxarifado/produtos-ixc';
@@ -62,6 +62,13 @@ export interface Login {
   id: string;
   nome: string;
 }
+
+/**
+ * Para onde vai, no IXC, o aparelho que o técnico retirou: a van dele (fica
+ * com ele até a base receber) ou o almoxarifado ILNET, direto. Pedido de
+ * 03/12/2026: o técnico escolhe ao anotar a retirada.
+ */
+export type DestinoDaRetirada = 'TECNICO' | 'BASE';
 
 /** Um item como as telas o mostram. */
 export interface ItemNaTela {
@@ -151,6 +158,11 @@ export interface FinalizacaoNaTela {
 export interface OsAberta {
   os: OsNaLista & { mensagem: string | null; contratoId: number; clienteId: number };
   tecnico: { nome: string; almox: { id: number; nome: string } };
+  /**
+   * O almoxarifado ILNET, a outra escolha de destino da retirada. Null quando
+   * não está ativo e liberado para o sistema — aí só a van.
+   */
+  almoxDaBase: { id: number; nome: string } | null;
   /** O que está em comodato no contrato — para marcar o que foi retirado. */
   paraRetirar: Array<ComodatoDoContrato & { produto: string; motivo: string | null }>;
   /** Os aparelhos de cliente na prateleira da van — para tocar em vez de bipar. */
@@ -180,9 +192,18 @@ export interface PedidoDeItem {
   patrimonioId?: number;
   comodatoId?: number;
   condicao?: CondicaoDoRetirado;
+  destino?: DestinoDaRetirada;
   produtoId?: number;
   quantidade?: number;
   descricao?: string;
+  observacao?: string;
+}
+
+/** Um ou mais aparelhos retirados, na mesma condição e para o mesmo almoxarifado. */
+export interface PedidoDeRetirada {
+  comodatoIds: number[];
+  condicao?: CondicaoDoRetirado;
+  destino?: DestinoDaRetirada;
   observacao?: string;
 }
 
@@ -282,7 +303,7 @@ export class OsService {
     const { tecnico, os } = await this.contexto(login, osId);
     await this.esquecerInterrompidos();
 
-    const [assuntos, clientes, comodatos, naVan, saldos, lista, registro, aprs] =
+    const [assuntos, clientes, comodatos, naVan, saldos, lista, registro, aprs, almoxDaBase] =
       await Promise.all([
         this.doIxc.nomesDosAssuntos(),
         this.doIxc.nomesDosClientes([os.clienteId]),
@@ -301,6 +322,7 @@ export class OsService {
           },
         }),
         this.aprsDasOs([os.id]),
+        this.almoxDaBase().catch(() => null),
       ]);
     const itens = registro?.itens ?? [];
     const finalizacao = registro?.finalizacao ?? null;
@@ -333,6 +355,8 @@ export class OsService {
         clienteId: os.clienteId,
       },
       tecnico: { nome: tecnico.nome, almox: tecnico.almox },
+      almoxDaBase:
+        almoxDaBase && almoxDaBase.id !== tecnico.almox.id ? { id: almoxDaBase.id, nome: almoxDaBase.nome } : null,
       paraRetirar: comodatos.map((c) => ({
         ...c,
         produto: nomes.get(c.produtoId) ?? c.descricao ?? `Produto ${c.produtoId}`,
@@ -425,12 +449,13 @@ export class OsService {
 
   /**
    * Vários aparelhos retirados de uma vez — a ONU e o roteador do cancelamento.
-   * Todos voltam na mesma condição; o que voltou diferente se anota à parte.
+   * Todos voltam na mesma condição, e para o mesmo almoxarifado; o que voltou
+   * diferente se anota à parte.
    */
   async anotarRetiradas(
     login: Login,
     osId: number,
-    pedido: { comodatoIds: number[]; condicao?: CondicaoDoRetirado; observacao?: string },
+    pedido: PedidoDeRetirada,
   ): Promise<ItemNaTela[]> {
     const { tecnico, os } = await this.contexto(login, osId);
     const recusa = osRecusaMaterial(os);
@@ -640,14 +665,20 @@ export class OsService {
   }
 
   /**
-   * Uma ou mais linhas de comodato, na mesma condição. Confere todas antes de
-   * anotar a primeira: um aparelho recusado não deixa a retirada pela metade.
+   * Uma ou mais linhas de comodato, na mesma condição e para o mesmo
+   * almoxarifado. Confere todas antes de anotar a primeira: um aparelho
+   * recusado não deixa a retirada pela metade.
+   *
+   * O destino fica no item (`almoxId`), e é por ele que a gravação baixa o
+   * comodato (`escrever`) e confere a peça depois: na van do técnico, ou no
+   * ILNET. Nos dois casos o aparelho espera a base receber, em Recolhidos —
+   * a peça no ILNET do IXC ainda está no carro do técnico até ele entregar.
    */
   private async anotarRetirada(
     login: Login,
     tecnico: TecnicoDaOs,
     os: OsDoIxc,
-    pedido: { comodatoIds: number[]; condicao?: CondicaoDoRetirado; observacao?: string },
+    pedido: PedidoDeRetirada,
   ): Promise<ItemNaTela[]> {
     const ids = [...new Set(pedido.comodatoIds.map(Number))];
     if (ids.length === 0 || ids.some((id) => !(id > 0))) {
@@ -657,6 +688,12 @@ export class OsService {
     if (!condicao) {
       throw new BadRequestException('Diga como o aparelho voltou: funcionando, com defeito ou sem testar.');
     }
+    if (pedido.destino !== 'TECNICO' && pedido.destino !== 'BASE') {
+      throw new BadRequestException(
+        `Diga para onde o aparelho vai: o seu almoxarifado ou o ${NOME_DO_ALMOX_DA_BASE}.`,
+      );
+    }
+    const destino = pedido.destino === 'BASE' ? await this.almoxDaBaseParaRetirada() : tecnico.almox;
     const [comodatos, anotados] = await Promise.all([
       this.doIxc.comodatosDoContrato(os.contratoId),
       this.anotadosDosComodatos(ids),
@@ -675,22 +712,46 @@ export class OsService {
     const itens: ItemNaTela[] = [];
     for (const comodato of escolhidos) {
       itens.push(
-        await this.novoItem(login, tecnico, os, {
-          tipo: 'RETIRADO',
-          produtoId: comodato.produtoId,
-          descricao: nomes.get(comodato.produtoId) ?? comodato.descricao ?? `Produto ${comodato.produtoId}`,
-          quantidade: new Prisma.Decimal(comodato.quantidade),
-          patrimonioId: comodato.patrimonioId,
-          numeroPatrimonial: comodato.numeroPatrimonial,
-          mac: comodato.mac,
-          numeroSerie: comodato.numeroSerie,
-          comodatoIxcId: comodato.comodatoId,
-          condicao,
-          observacao: texto(pedido.observacao),
-        }),
+        await this.novoItem(
+          login,
+          tecnico,
+          os,
+          {
+            tipo: 'RETIRADO',
+            produtoId: comodato.produtoId,
+            descricao: nomes.get(comodato.produtoId) ?? comodato.descricao ?? `Produto ${comodato.produtoId}`,
+            quantidade: new Prisma.Decimal(comodato.quantidade),
+            patrimonioId: comodato.patrimonioId,
+            numeroPatrimonial: comodato.numeroPatrimonial,
+            mac: comodato.mac,
+            numeroSerie: comodato.numeroSerie,
+            comodatoIxcId: comodato.comodatoId,
+            condicao,
+            observacao: texto(pedido.observacao),
+          },
+          destino,
+        ),
       );
     }
     return itens;
+  }
+
+  /** O almoxarifado ILNET, como destino de retirada: ativo e liberado para o sistema. */
+  private async almoxDaBaseParaRetirada(): Promise<{ id: number; nome: string }> {
+    const base = await this.almoxDaBase();
+    if (!base) {
+      throw new BadRequestException(
+        `O almoxarifado "${NOME_DO_ALMOX_DA_BASE}" não está ativo e liberado para o sistema no IXC. ` +
+          'Mande para o seu almoxarifado, e avise a base.',
+      );
+    }
+    return { id: base.id, nome: base.nome };
+  }
+
+  /** O almoxarifado da base ("ILNET") no IXC, se ativo e liberado para o sistema. */
+  private async almoxDaBase(): Promise<{ id: number; nome: string; filialId: number } | null> {
+    const [, almoxarifados] = await this.produtos.paraMovimentar();
+    return almoxarifados.find((a) => a.ativo && ehAlmoxDaBase(a.nome)) ?? null;
   }
 
   /**
@@ -821,6 +882,8 @@ export class OsService {
       Prisma.ItemDeOsUncheckedCreateInput,
       'registroId' | 'tecnicoId' | 'almoxId' | 'almoxarifado' | 'registradoPor'
     >,
+    /** O almoxarifado do item, quando não é o do técnico — a retirada direto para o ILNET. */
+    almox: { id: number; nome: string } = tecnico.almox,
   ): Promise<ItemNaTela> {
     const registro = await this.registroDaOs(os);
     const item = await this.prisma.itemDeOs.create({
@@ -828,14 +891,16 @@ export class OsService {
         ...dados,
         registroId: registro.id,
         tecnicoId: tecnico.funcionarioId,
-        almoxId: tecnico.almox.id,
-        almoxarifado: tecnico.almox.nome,
+        almoxId: almox.id,
+        almoxarifado: almox.nome,
         registradoPor: login.nome,
       },
       include: PARA_A_TELA,
     });
     this.logger.log(
-      `${login.nome} anotou na OS ${os.id}: ${item.tipo} "${item.descricao}" (${Number(item.quantidade)}).`,
+      `${login.nome} anotou na OS ${os.id}: ${item.tipo} "${item.descricao}" (${Number(item.quantidade)})` +
+        (almox.id !== tecnico.almox.id ? `, para "${almox.nome}"` : '') +
+        '.',
     );
     return naTela(item);
   }

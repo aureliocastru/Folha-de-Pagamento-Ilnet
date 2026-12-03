@@ -8,7 +8,10 @@ import type { OsFechada } from './conferencia';
  *  - a fila é das OS de técnico de campo (com van), e a com problema sobe;
  *  - os avisos da lista do dia não releem o IXC a cada abertura;
  *  - o problema volta só para o técnico da OS, ele responde, e "conferida"
- *    depois disso é problema resolvido — com o motivo guardado para o mês.
+ *    depois disso é problema resolvido — com o motivo guardado para o mês;
+ *  - o comodato do contrato se acerta dali, sempre com o almoxarifado ILNET:
+ *    a peça que sobra volta para lá, e a que falta sai de lá — só aparelho
+ *    de cliente, e só o que o IXC tem na prateleira agora.
  */
 
 type Linha = Record<string, unknown> & { osIxcId: number };
@@ -45,6 +48,9 @@ function montar() {
   const pecas = new Map<number, Record<string, unknown>>([
     [31483, { situacao: '4', id_almoxarifado: '29' }],
     [37817, { situacao: '4', id_almoxarifado: '29' }],
+    // Na prateleira do ILNET: uma ONU, e a escada (patrimônio, mas ferramenta).
+    [40001, { id: '40001', id_produto: '12', situacao: '1', id_almoxarifado: '4', serial: '40001', serial_fornecedor: 'FHTT0000AAAA' }],
+    [40002, { id: '40002', id_produto: '77', situacao: '1', id_almoxarifado: '4', serial: '40002' }],
   ]);
   const os = [
     fechada(1),
@@ -96,6 +102,10 @@ function montar() {
       findMany: jest.fn(async () => []),
       findUnique: jest.fn(async () => null),
     },
+    // A lista de aparelhos de cliente: só a ONU (produto 12).
+    materialDeOs: {
+      findMany: jest.fn(async () => [{ produtoId: 12, ativo: true }]),
+    },
   };
   const doIxc = {
     fechadasEntre: jest.fn(async (inicio: string, fim: string) =>
@@ -118,6 +128,29 @@ function montar() {
     patrimonio: jest.fn(async (id: number) => pecas.get(id) ?? null),
     nomeDaFilial: jest.fn(async () => 'ILNET'),
     materiaisDetalhadosDaOs: jest.fn(async () => []),
+    aparelhosNoAlmox: jest.fn(async (almoxId: number) =>
+      [...pecas.entries()]
+        .filter(([, p]) => p.id_almoxarifado === String(almoxId) && p.situacao === '1')
+        .map(([id, p]) => ({
+          patrimonioId: id,
+          produtoId: Number(p.id_produto),
+          descricao: p.id_produto === '12' ? 'ONU SIMPLES AN5506-01-A' : 'ESCADA',
+          numeroPatrimonial: String(p.serial ?? ''),
+          mac: null,
+          numeroSerie: (p.serial_fornecedor as string | undefined) ?? null,
+          situacao: '1',
+        })),
+    ),
+    produtoParaOs: jest.fn(async (id: number) => ({
+      id,
+      unidadeId: 1,
+      unidadeSigla: 'UND',
+      tipo: 'P',
+      controlaEstoque: true,
+      classificacaoFiscal: 1,
+      valorUnitario: 700,
+      descricao: id === 12 ? 'ONU SIMPLES AN5506-01-A' : 'ESCADA',
+    })),
   };
   // A baixa do IXC: a linha deixa de estar emprestada e a peça vai para o almoxarifado mandado.
   const ixc = {
@@ -126,6 +159,13 @@ function montar() {
       linha.status = 'D';
       pecas.set(linha.patrimonioId!, { situacao: '1', id_almoxarifado: String(corpo.id_almox) });
       return { type: 'success' };
+    }),
+    // O comodato no contrato: a linha nasce emprestada e a peça sai da prateleira.
+    create: jest.fn(async (_recurso: string, corpo: Record<string, unknown>) => {
+      const patrimonioId = Number(corpo.id_patrimonio);
+      comodatos.push({ ...linhaDeComodato(600 + comodatos.length, patrimonioId, String(corpo.numero_serie)) });
+      pecas.set(patrimonioId, { ...pecas.get(patrimonioId), situacao: '4' });
+      return { id: 600, raw: {} };
     }),
   };
   const produtos = {
@@ -342,5 +382,82 @@ describe('ConferenciaService.devolverComodato', () => {
     });
     const r = await t.service.devolverComodato(1, 501, chefe);
     expect(r.aviso).toMatch(/almoxarifado #29, e não em "ILNET"/);
+  });
+});
+
+describe('ConferenciaService.emprestarComodato', () => {
+  it('a lista é dos aparelhos de cliente na prateleira do ILNET', async () => {
+    const t = montar();
+    const r = await t.service.paraEmprestar();
+    expect(t.doIxc.aparelhosNoAlmox).toHaveBeenCalledWith(4);
+    expect(r.almoxarifado).toBe('ILNET');
+    expect(r.semListaDeAparelhos).toBe(false);
+    // A escada é patrimônio, mas não é aparelho de cliente.
+    expect(r.aparelhos.map((a) => a.patrimonioId)).toEqual([40001]);
+  });
+
+  it('põe a peça do ILNET no contrato da OS, e devolve o comodato relido', async () => {
+    const t = montar();
+    const r = await t.service.emprestarComodato(1, 40001, chefe);
+
+    expect(t.ixc.create).toHaveBeenCalledTimes(1);
+    expect(t.ixc.create).toHaveBeenCalledWith(
+      'cliente_contrato_comodato',
+      expect.objectContaining({
+        id_contrato: '2294',
+        id_patrimonio: '40001',
+        id_produto: '12',
+        id_almox: '4',
+        filial_id: '1',
+        numero_patrimonial: '40001',
+        numero_serie: 'FHTT0000AAAA',
+        status_comodato: 'E',
+        tipo: 'S',
+        qtde_saida: expect.stringMatching(/^1/),
+      }),
+    );
+    expect(r.origem).toBe('ILNET');
+    expect(r.aviso).toBeNull();
+    expect(r.comodatoDoContrato.map((c) => c.patrimonioId)).toContain(40001);
+  });
+
+  it('só sai o que está na prateleira do ILNET agora, e só aparelho de cliente', async () => {
+    const t = montar();
+    // Em comodato com outro cliente, no almoxarifado do técnico.
+    await expect(t.service.emprestarComodato(1, 31483, chefe)).rejects.toThrow(/já não está disponível em "ILNET"/);
+    await expect(t.service.emprestarComodato(1, 40002, chefe)).rejects.toThrow(/não está na lista de aparelhos/);
+    await expect(t.service.emprestarComodato(1, 99999, chefe)).rejects.toThrow(/não foi achado/);
+    expect(t.ixc.create).not.toHaveBeenCalled();
+  });
+
+  it('sem contrato na OS, não há onde pôr', async () => {
+    const t = montar();
+    t.doIxc.osFechada.mockResolvedValueOnce(fechada(1, { contratoId: 0 }));
+    await expect(t.service.emprestarComodato(1, 40001, chefe)).rejects.toThrow(/não tem contrato/);
+    expect(t.ixc.create).not.toHaveBeenCalled();
+  });
+
+  it('o IXC respondeu erro mas a linha nasceu: vale; não nasceu: o erro sobe', async () => {
+    const t = montar();
+    const criar = t.ixc.create.getMockImplementation()!;
+    t.ixc.create.mockImplementationOnce(async (r, c) => {
+      await criar(r, c);
+      throw new Error('tempo esgotado');
+    });
+    await expect(t.service.emprestarComodato(1, 40001, chefe)).resolves.toMatchObject({ aviso: null });
+
+    t.pecas.set(40003, { id: '40003', id_produto: '12', situacao: '1', id_almoxarifado: '4', serial: '40003' });
+    t.ixc.create.mockRejectedValueOnce(new Error('IXC recusou'));
+    await expect(t.service.emprestarComodato(1, 40003, chefe)).rejects.toThrow('IXC recusou');
+  });
+
+  it('a peça relida fora de comodato vira aviso', async () => {
+    const t = montar();
+    t.ixc.create.mockImplementationOnce(async (_r, corpo) => {
+      t.comodatos.push(linhaDeComodato(700, Number(corpo.id_patrimonio), 'X'));
+      return { id: 700, raw: {} };
+    });
+    const r = await t.service.emprestarComodato(1, 40001, chefe);
+    expect(r.aviso).toMatch(/relida a peça está "disponível"/);
   });
 });

@@ -84,8 +84,9 @@ function montar(opts: { doSaldo?: Array<{ id: number; nome: string }> } = {}) {
     esquecer: jest.fn(),
   };
   const config = { get: jest.fn(() => ({ token: `${SISTEMA}:hash` })) };
-  const service = new AlmoxarifadosService(ixc as never, estoque as never, config as never);
-  return { service, ixc, estoque, almoxPorId, vinculos };
+  const prisma = { itemDeOs: { findMany: jest.fn(async (): Promise<unknown[]> => []) } };
+  const service = new AlmoxarifadosService(ixc as never, estoque as never, config as never, prisma as never);
+  return { service, ixc, estoque, almoxPorId, vinculos, prisma };
 }
 
 const eu = { nome: 'Administrador' };
@@ -410,6 +411,7 @@ describe('AlmoxarifadosService.pecasDoProduto', () => {
         mac: 'AA:BB:CC:DD:EE:01',
         situacao: 'disponível',
         naPrateleira: true,
+        veioDe: null,
       },
       {
         patrimonioId: 2,
@@ -418,7 +420,48 @@ describe('AlmoxarifadosService.pecasDoProduto', () => {
         mac: null,
         situacao: 'indisponível',
         naPrateleira: false,
+        veioDe: null,
       },
+    ]);
+  });
+
+  it('a peça retirada de cliente diz de quem veio — a não ser que tenha sido instalada depois', async () => {
+    const { service, ixc, prisma } = montar();
+    const linhas = [linha(1), linha(2), linha(3)];
+    ixc.listAll.mockImplementation((async (
+      tabela: string,
+      params?: { gridParam?: Array<{ TB: string; P: string }> },
+    ) => {
+      if (tabela !== 'patrimonio') return [];
+      const situacao = params?.gridParam?.find((g) => g.TB === 'patrimonio.situacao')?.P;
+      return linhas.filter((l) => l.situacao === situacao);
+    }) as never);
+    const item = (patrimonioId: number, tipo: string, dia: string, osIxcId: number, cliente: string) => ({
+      patrimonioId,
+      tipo,
+      gravadoEm: new Date(`${dia}T12:00:00Z`),
+      createdAt: new Date(`${dia}T11:00:00Z`),
+      registro: { osIxcId, cliente },
+    });
+    prisma.itemDeOs.findMany.mockResolvedValueOnce([
+      item(1, 'INSTALADO', '2026-10-01', 90001, 'Maria da Silva'),
+      item(1, 'RETIRADO', '2026-12-02', 90500, 'Maria da Silva'),
+      // Retirada de um, instalada em outro depois: não veio de ninguém agora.
+      item(2, 'RETIRADO', '2026-11-01', 90100, 'João Souza'),
+      item(2, 'INSTALADO', '2026-11-20', 90300, 'Ana Lima'),
+    ]);
+
+    const pecas = await service.pecasDoProduto(5, 70);
+
+    expect(prisma.itemDeOs.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ patrimonioId: { in: [1, 2, 3] }, situacao: 'GRAVADO' }),
+      }),
+    );
+    expect(pecas.map((p) => [p.patrimonioId, p.veioDe])).toEqual([
+      [1, { cliente: 'Maria da Silva', osIxcId: 90500, em: '2026-12-02T12:00:00.000Z' }],
+      [2, null],
+      [3, null],
     ]);
   });
 });

@@ -265,7 +265,13 @@ function montar() {
   const tecnicos = { doLogin: jest.fn(async () => TECNICO) };
   const transferencias = { acharPeca: jest.fn() };
   const produtos = {
-    paraMovimentar: jest.fn(async () => [[], [{ id: 12, nome: 'VAN CLEYSON', filialId: 1, ativo: true }]]),
+    paraMovimentar: jest.fn(async () => [
+      [],
+      [
+        { id: 12, nome: 'VAN CLEYSON', filialId: 1, ativo: true },
+        { id: 4, nome: 'ILNET', filialId: 1, ativo: true },
+      ],
+    ]),
     cadastrosPorId: jest.fn(async () => new Map([[34, { descricao: 'ONU HUAWEI' }]])),
   };
   const service = new OsService(
@@ -278,7 +284,7 @@ function montar() {
     { esquecer: jest.fn() } as never,
     { esquecer: jest.fn() } as never,
   );
-  return { service, banco, ixc, doIxc, mundo, transferencias, escritas };
+  return { service, banco, ixc, doIxc, mundo, transferencias, escritas, produtos };
 }
 
 const login = { id: 'u1', nome: 'Cleyson' };
@@ -340,20 +346,50 @@ describe('OsService — anotar', () => {
     ).rejects.toThrow(/Você tem 1 UN/);
   });
 
-  it('retirada pede como o aparelho voltou, e só do comodato deste contrato', async () => {
+  it('retirada pede como o aparelho voltou, para onde vai, e só do comodato deste contrato', async () => {
     const { service } = montar();
-    await expect(service.anotar(login, OS.id, { tipo: 'RETIRADO', comodatoId: 59195 })).rejects.toThrow(
-      /como o aparelho voltou/,
-    );
     await expect(
-      service.anotar(login, OS.id, { tipo: 'RETIRADO', comodatoId: 1, condicao: 'DEFEITO' }),
+      service.anotar(login, OS.id, { tipo: 'RETIRADO', comodatoId: 59195, destino: 'TECNICO' }),
+    ).rejects.toThrow(/como o aparelho voltou/);
+    await expect(
+      service.anotar(login, OS.id, { tipo: 'RETIRADO', comodatoId: 59195, condicao: 'DEFEITO' }),
+    ).rejects.toThrow(/para onde o aparelho vai/);
+    await expect(
+      service.anotar(login, OS.id, { tipo: 'RETIRADO', comodatoId: 1, condicao: 'DEFEITO', destino: 'TECNICO' }),
     ).rejects.toThrow(/não está em comodato no contrato/);
     const ok = await service.anotar(login, OS.id, {
       tipo: 'RETIRADO',
       comodatoId: 59195,
       condicao: 'DEFEITO',
+      destino: 'TECNICO',
     });
-    expect(ok).toMatchObject({ tipo: 'RETIRADO', comodatoIxcId: 59195, patrimonioId: 5, condicao: 'DEFEITO' });
+    expect(ok).toMatchObject({
+      tipo: 'RETIRADO',
+      comodatoIxcId: 59195,
+      patrimonioId: 5,
+      condicao: 'DEFEITO',
+      almoxarifado: 'VAN CLEYSON',
+    });
+  });
+
+  it('a retirada direto para o ILNET fica com o almoxarifado da base no item', async () => {
+    const { service, banco } = montar();
+    const [item] = await service.anotarRetiradas(login, OS.id, {
+      comodatoIds: [59195],
+      condicao: 'FUNCIONANDO',
+      destino: 'BASE',
+    });
+    expect(item).toMatchObject({ comodatoIxcId: 59195, almoxarifado: 'ILNET' });
+    expect(banco.itens[0]).toMatchObject({ almoxId: 4, almoxarifado: 'ILNET' });
+  });
+
+  it('sem o ILNET liberado, a retirada para a base é recusada antes de anotar', async () => {
+    const { service, banco, produtos } = montar();
+    produtos.paraMovimentar.mockResolvedValue([[], [{ id: 12, nome: 'VAN CLEYSON', filialId: 1, ativo: true }]]);
+    await expect(
+      service.anotarRetiradas(login, OS.id, { comodatoIds: [59195], condicao: 'FUNCIONANDO', destino: 'BASE' }),
+    ).rejects.toThrow(/"ILNET" não está ativo/);
+    expect(banco.itens).toHaveLength(0);
   });
 
   it('vários retirados de uma vez: um recusado não deixa a retirada pela metade', async () => {
@@ -361,13 +397,14 @@ describe('OsService — anotar', () => {
     mundo.comodatosAtivos.set(59196, 6);
 
     await expect(
-      service.anotarRetiradas(login, OS.id, { comodatoIds: [59195, 1], condicao: 'FUNCIONANDO' }),
+      service.anotarRetiradas(login, OS.id, { comodatoIds: [59195, 1], condicao: 'FUNCIONANDO', destino: 'TECNICO' }),
     ).rejects.toThrow(/Comodato 1: .*não está em comodato no contrato/);
     expect(banco.itens).toHaveLength(0);
 
     const itens = await service.anotarRetiradas(login, OS.id, {
       comodatoIds: [59195, 59196, 59195],
       condicao: 'NAO_TESTADO',
+      destino: 'TECNICO',
       observacao: 'cancelamento',
     });
     expect(itens).toHaveLength(2);
@@ -377,7 +414,7 @@ describe('OsService — anotar', () => {
     ]);
 
     await expect(
-      service.anotarRetiradas(login, OS.id, { comodatoIds: [59196], condicao: 'FUNCIONANDO' }),
+      service.anotarRetiradas(login, OS.id, { comodatoIds: [59196], condicao: 'FUNCIONANDO', destino: 'TECNICO' }),
     ).rejects.toThrow(/já está anotada na OS 3788/);
   });
 

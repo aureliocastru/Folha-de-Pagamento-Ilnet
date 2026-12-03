@@ -101,6 +101,34 @@ export interface ComodatoDevolvido {
   aviso: string | null;
 }
 
+/** Um aparelho de cliente na prateleira do almoxarifado ILNET. */
+export interface AparelhoDoIlnet {
+  patrimonioId: number;
+  produtoId: number;
+  descricao: string;
+  numeroPatrimonial: string | null;
+  mac: string | null;
+  numeroSerie: string | null;
+}
+
+/** O que a conferência pode pôr no contrato. */
+export interface ParaEmprestar {
+  /** O almoxarifado de onde sai ("ILNET"). */
+  almoxarifado: string;
+  aparelhos: AparelhoDoIlnet[];
+  /** A base ainda não marcou nenhum modelo como aparelho de cliente. */
+  semListaDeAparelhos: boolean;
+}
+
+/** O que a API devolve ao pôr um aparelho em comodato no contrato. */
+export interface ComodatoEmprestado {
+  comodatoDoContrato: ComodatoDoContrato[];
+  /** O almoxarifado de onde a peça saiu ("ILNET"). */
+  origem: string;
+  /** O que não bateu quando a peça foi relida no IXC. */
+  aviso: string | null;
+}
+
 export interface Coordenada {
   latitude: number;
   longitude: number;

@@ -10,7 +10,9 @@ import { RecolhidosService } from './recolhidos.service';
  *    só a que está de fato na van, na prateleira;
  *  - a que não está fica pendente, com o porquê — e "sem transferir" existe
  *    para quando ela já foi mexida no IXC por outro caminho;
- *  - a divergência nunca transfere: não há o que mover no IXC.
+ *  - a divergência nunca transfere: não há o que mover no IXC;
+ *  - a retirada que o técnico mandou direto para o ILNET já está lá no IXC:
+ *    receber só confirma a chegada, a não ser que se escolha outro destino.
  */
 
 function item(over: Record<string, unknown>) {
@@ -51,6 +53,7 @@ function montar(itens: Array<Record<string, unknown>>, pecas: Record<number, { s
       [{ id: 1, sigla: 'UND', descricao: 'Unidade' }],
       [
         { id: 12, nome: 'VAN CLEYSON', filialId: 1, ativo: true },
+        { id: 4, nome: 'ILNET', filialId: 1, ativo: true },
         { id: 60, nome: 'Recolhidos (triagem)', filialId: 1, ativo: true },
         { id: 43, nome: 'Perdas e Falhas', filialId: 1, ativo: true },
       ],
@@ -128,6 +131,32 @@ describe('RecolhidosService.receber', () => {
     expect(r.recebidos).toBe(2);
     expect(ixc.create).not.toHaveBeenCalled();
     expect(marcados.map((m) => m.data.transferenciaIxcId)).toEqual([null, null]);
+  });
+
+  it('a retirada que foi direto para o ILNET só marca, guardando onde ela está', async () => {
+    const { service, ixc, marcados } = montar(
+      [item({ almoxId: 4, almoxarifado: 'ILNET' })],
+      { 9: { situacao: '1', almox: 4 } },
+    );
+
+    const r = await service.receber({ itens: ['i1'] }, eu);
+
+    expect(r).toMatchObject({ recebidos: 1, transferencias: [], recusados: [] });
+    expect(ixc.create).not.toHaveBeenCalled();
+    expect(marcados[0].data).toMatchObject({ destinoAlmoxId: 4, destinoAlmox: 'ILNET', transferenciaIxcId: null });
+  });
+
+  it('a retirada no ILNET vai para outro destino quando a base escolhe', async () => {
+    const { service, ixc } = montar([item({ almoxId: 4, almoxarifado: 'ILNET' })], { 9: { situacao: '1', almox: 4 } });
+
+    const r = await service.receber({ itens: ['i1'], destinoAlmoxId: 60 }, eu);
+
+    expect(r).toMatchObject({ recebidos: 1, destino: 'Recolhidos (triagem)', transferencias: [5001] });
+    expect(ixc.create).toHaveBeenNthCalledWith(
+      1,
+      'transf_almox_top',
+      expect.objectContaining({ id_almox_saida: '4', id_almox_entrada: '60' }),
+    );
   });
 
   it('não manda para Perdas nem recebe o que ainda não foi gravado', async () => {

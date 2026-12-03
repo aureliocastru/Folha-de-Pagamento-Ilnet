@@ -34,6 +34,10 @@ const DIAS_DE_ATENCAO = 3;
  * "Sem transferir" é para quando o aparelho já foi mexido no IXC por outro
  * caminho, e é o único jeito da divergência (o aparelho que o IXC não tinha no
  * contrato): não há o que mover.
+ *
+ * O que o técnico mandou direto para o ILNET também espera aqui: no IXC já
+ * está lá, mas no carro dele até entregar. Receber só confirma a chegada, sem
+ * transferir — a não ser que se escolha outro destino.
  */
 export function Recolhidos() {
   const qc = useQueryClient();
@@ -96,6 +100,9 @@ export function Recolhidos() {
   const comDefeito = itens.filter((i) => i.condicao === 'DEFEITO').length;
   const soDivergencia =
     marcados.size > 0 && itens.filter((i) => marcados.has(i.id)).every((i) => i.tipo === 'DIVERGENCIA');
+  /** Todos os marcados já estão no ILNET, e nenhum outro destino foi escolhido: nada a transferir. */
+  const soConfirmar =
+    !destino && marcados.size > 0 && itens.filter((i) => marcados.has(i.id)).every((i) => i.jaNaBase);
 
   return (
     <Pagina>
@@ -167,9 +174,11 @@ export function Recolhidos() {
           >
             {receber.isPending
               ? 'Transferindo no IXC…'
-              : marcados.size
-                ? `Receber ${marcados.size} e transferir`
-                : 'Receber e transferir'}
+              : soConfirmar
+                ? `Receber ${marcados.size}`
+                : marcados.size
+                  ? `Receber ${marcados.size} e transferir`
+                  : 'Receber e transferir'}
           </button>
           <button
             type="button"
@@ -226,6 +235,11 @@ export function Recolhidos() {
                           {i.condicao && (
                             <Selo tom={i.condicao === 'DEFEITO' ? 'erro' : 'neutro'} pequeno>
                               {CONDICAO_LABEL[i.condicao]}
+                            </Selo>
+                          )}
+                          {i.jaNaBase && (
+                            <Selo tom="info" pequeno>
+                              Já no {i.almoxarifado} no IXC
                             </Selo>
                           )}
                           {i.dias >= DIAS_DE_ATENCAO && (

@@ -12,6 +12,9 @@ import { quantidade } from './ProdutoNoIxc';
  * Os equipamentos de um produto de patrimônio num almoxarifado — cada peça com
  * o tombo, o número de série e o MAC, como o IXC os tem.
  *
+ * O aparelho que voltou de cliente diz de quem: o cliente, a OS e o dia da
+ * retirada.
+ *
  * Abre pelo cartão do produto na tela do almoxarifado. O nome e o saldo do
  * produto vêm da mesma leitura de estoque dessa tela (mesma chave de cache),
  * então quem vem de lá não faz o servidor ler o IXC de novo; só as peças são
@@ -73,7 +76,7 @@ export function PecasDoProduto() {
   // O MAC acha com ou sem os dois-pontos: é assim que o leitor o bipa.
   const termo = semAcento(busca.trim());
   const mostradas = termo
-    ? todas.filter((p) => combina([p.numeroPatrimonial, p.numeroSerie, p.mac], termo))
+    ? todas.filter((p) => combina([p.numeroPatrimonial, p.numeroSerie, p.mac, p.veioDe?.cliente], termo))
     : todas;
 
   return (
@@ -128,7 +131,7 @@ export function PecasDoProduto() {
               <input
                 value={busca}
                 onChange={(e) => setBusca(e.target.value)}
-                placeholder="Buscar por tombo, série ou MAC…"
+                placeholder="Buscar por tombo, série, MAC ou cliente…"
                 className="campo mb-3"
                 autoComplete="off"
                 aria-label="Buscar equipamento"
@@ -155,6 +158,15 @@ export function PecasDoProduto() {
                           <span className="num break-all">{p.mac ?? '—'}</span>
                         </Fato>
                       </dl>
+                      {p.veioDe && (
+                        <p className="mt-2 rounded-lg bg-realce px-2.5 py-1.5 text-[12px] text-tinta-600">
+                          Retirado de{' '}
+                          <strong className="text-tinta-800">{p.veioDe.cliente ?? 'cliente sem nome'}</strong>
+                          {' · '}OS {p.veioDe.osIxcId}
+                          {' · '}
+                          {new Date(p.veioDe.em).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' })}
+                        </p>
+                      )}
                       {!p.naPrateleira && (
                         <div className="mt-2">
                           <Selo tom="atencao" pequeno>

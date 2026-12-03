@@ -53,6 +53,10 @@ export class AnotarItemDto {
   @IsOptional() @IsIn(['FUNCIONANDO', 'DEFEITO', 'NAO_TESTADO'])
   condicao?: 'FUNCIONANDO' | 'DEFEITO' | 'NAO_TESTADO';
 
+  /** Na retirada: para onde o aparelho vai no IXC — a van do técnico ou o almoxarifado ILNET. */
+  @IsOptional() @IsIn(['TECNICO', 'BASE'])
+  destino?: 'TECNICO' | 'BASE';
+
   @IsOptional() @Transform(inteiro) @IsInt() @Min(1)
   produtoId?: number;
 
@@ -79,6 +83,10 @@ export class AnotarRetiradasDto {
 
   @IsOptional() @IsIn(['FUNCIONANDO', 'DEFEITO', 'NAO_TESTADO'])
   condicao?: 'FUNCIONANDO' | 'DEFEITO' | 'NAO_TESTADO';
+
+  /** Para onde os aparelhos vão no IXC — a van do técnico ou o almoxarifado ILNET. */
+  @IsOptional() @IsIn(['TECNICO', 'BASE'])
+  destino?: 'TECNICO' | 'BASE';
 
   @IsOptional() @Transform(texto) @IsString() @MaxLength(500)
   observacao?: string;
@@ -157,6 +165,13 @@ export class ConferirOsDto {
   /** No problema, o que está errado; na conferida, uma nota; no problema resolvido, como se resolveu. */
   @IsOptional() @Transform(texto) @IsString() @MaxLength(1000)
   observacao?: string;
+}
+
+/** A conferência põe um aparelho do almoxarifado ILNET no contrato da OS. */
+export class EmprestarComodatoDto {
+  /** A peça (`patrimonio.id`), escolhida na prateleira do ILNET. */
+  @Transform(inteiro) @IsInt() @Min(1)
+  patrimonioId!: number;
 }
 
 /** O técnico responde, do celular, a OS que voltou da conferência. */

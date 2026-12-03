@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import type { AppConfig } from '../config/configuration';
 import { IxcClient } from '../ixc/ixc.client';
+import { PrismaService } from '../prisma/prisma.service';
 import {
   ehAlmoxDeRecolhidos,
   ehAlmoxDeSaidas,
@@ -58,6 +59,19 @@ export interface PecaDoProduto {
   situacao: string;
   /** Na prateleira, para mover — as outras ainda contam no saldo, mas estão presas. */
   naPrateleira: boolean;
+  /**
+   * De qual cliente o aparelho veio, quando a última passagem dele pelas OS
+   * daqui foi uma retirada. Null quando não há (peça nova, ou mexida só no IXC).
+   */
+  veioDe: VeioDe | null;
+}
+
+/** A retirada de onde a peça veio: o cliente, a OS e o dia em que foi ao IXC. */
+export interface VeioDe {
+  cliente: string | null;
+  osIxcId: number;
+  /** ISO — quando a retirada foi gravada no IXC. */
+  em: string;
 }
 
 interface Vinculo {
@@ -97,6 +111,7 @@ export class AlmoxarifadosService {
     private readonly ixc: IxcClient,
     private readonly estoque: EstoqueService,
     private readonly config: ConfigService,
+    private readonly prisma: PrismaService,
   ) {}
 
   async listar(): Promise<AlmoxarifadoNaTela[]> {
@@ -150,6 +165,9 @@ export class AlmoxarifadosService {
    * do IXC: os da prateleira e os presos (alocada, indisponível), que ainda
    * contam no saldo. Vendida, em comodato e inutilizada já saíram — ver
    * `SITUACOES_LIDAS`.
+   *
+   * Cada peça diz de qual cliente veio, quando veio de uma retirada pelas OS
+   * daqui (`deOndeVieram`).
    */
   async pecasDoProduto(almoxId: number, produtoId: number): Promise<PecaDoProduto[]> {
     const porSituacao = await Promise.all(
@@ -183,6 +201,7 @@ export class AlmoxarifadosService {
         porId.set(numeroDoIxc(l.id), l);
       }
     }
+    const origens = await this.deOndeVieram([...porId.keys()]);
     return [...porId.values()].map((l) => {
       const { patrimonioId, numeroPatrimonial, mac, numeroSerie } = identidadeDaPeca(l);
       const situacao = situacaoDaPeca(l.situacao);
@@ -194,8 +213,51 @@ export class AlmoxarifadosService {
         // "indisponível (presa em transferência…)" é explicação demais para uma etiqueta.
         situacao: situacao.nome.replace(/ \(.*\)$/, ''),
         naPrateleira: situacao.naPrateleira,
+        veioDe: origens.get(patrimonioId) ?? null,
       };
     });
+  }
+
+  /**
+   * De qual cliente cada peça veio (pedido de 03/12/2026): o aparelho que o
+   * técnico tirou do cliente chega ao almoxarifado — a van dele ou o ILNET —
+   * dizendo de onde saiu. Vale a última passagem da peça pelas OS daqui: se
+   * depois da retirada ela foi instalada em alguém, a retirada já não conta.
+   * Uma consulta só, ao banco daqui; o IXC não guarda isso na peça.
+   */
+  private async deOndeVieram(patrimonioIds: number[]): Promise<Map<number, VeioDe>> {
+    if (patrimonioIds.length === 0) return new Map();
+    const itens = await this.prisma.itemDeOs.findMany({
+      where: {
+        patrimonioId: { in: patrimonioIds },
+        tipo: { in: ['RETIRADO', 'INSTALADO'] },
+        situacao: 'GRAVADO',
+      },
+      select: {
+        patrimonioId: true,
+        tipo: true,
+        gravadoEm: true,
+        createdAt: true,
+        registro: { select: { osIxcId: true, cliente: true } },
+      },
+    });
+    const ultima = new Map<number, (typeof itens)[number]>();
+    const quando = (i: (typeof itens)[number]) => (i.gravadoEm ?? i.createdAt).getTime();
+    for (const i of itens) {
+      if (!i.patrimonioId) continue;
+      const antes = ultima.get(i.patrimonioId);
+      if (!antes || quando(i) > quando(antes)) ultima.set(i.patrimonioId, i);
+    }
+    const origens = new Map<number, VeioDe>();
+    for (const [patrimonioId, i] of ultima) {
+      if (i.tipo !== 'RETIRADO') continue;
+      origens.set(patrimonioId, {
+        cliente: i.registro.cliente,
+        osIxcId: i.registro.osIxcId,
+        em: (i.gravadoEm ?? i.createdAt).toISOString(),
+      });
+    }
+    return origens;
   }
 
   /**

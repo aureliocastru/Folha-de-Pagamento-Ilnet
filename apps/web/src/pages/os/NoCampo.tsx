@@ -31,6 +31,7 @@ import {
   type AprDaOs,
   type ComodatoParaRetirar,
   type CondicaoDoRetirado,
+  type DestinoDaRetirada,
   type FinalizacaoDeOs,
   type ItemDeOs,
   type MaterialDaVan,
@@ -50,8 +51,10 @@ import { useTecladoAberto } from '../../lib/teclado';
  *
  * A OS é do IXC — nasce no atendimento. Aqui o técnico diz o que fez com
  * material dentro dela: o aparelho que tirou do cliente, o que instalou no
- * lugar, e o conector e o drop que gastou. Tudo sai e volta da van dele, que é
- * o almoxarifado dele no IXC. No fim, ele finaliza a OS (`Finalizar.tsx`).
+ * lugar, e o conector e o drop que gastou. Tudo sai da van dele, que é o
+ * almoxarifado dele no IXC; o que ele tira do cliente volta para a van ou vai
+ * direto para o ILNET, como ele escolher. No fim, ele finaliza a OS
+ * (`Finalizar.tsx`).
  *
  * **Anotar e enviar são dois passos.** Anotar confere contra o IXC e guarda;
  * nada muda no estoque até o "Enviar ao IXC". É o que deixa o técnico anotar
@@ -339,8 +342,13 @@ function SeloDaPrioridade({ prioridade }: { prioridade: PrioridadeDaOs | null })
 
 type QualJanela = null | 'retirar' | 'fora' | 'instalar' | 'material';
 
-/** Os aparelhos retirados de uma vez, todos na mesma condição. */
-type PedidoDeRetirada = { comodatoIds: number[]; condicao: CondicaoDoRetirado; observacao: string };
+/** Os aparelhos retirados de uma vez, todos na mesma condição e para o mesmo almoxarifado. */
+type PedidoDeRetirada = {
+  comodatoIds: number[];
+  condicao: CondicaoDoRetirado;
+  destino: DestinoDaRetirada;
+  observacao: string;
+};
 
 /** Uma OS: o que foi anotado, os três botões, e o "Enviar ao IXC". */
 export function CampoOs() {
@@ -550,6 +558,10 @@ export function CampoOs() {
 
           {janela === 'retirar' && (
             <JanelaRetirar
+              cliente={dados.os.cliente}
+              contratoId={dados.os.contratoId}
+              almoxDoTecnico={dados.tecnico.almox}
+              almoxDaBase={dados.almoxDaBase}
               comodatos={dados.paraRetirar}
               salvando={anotarRetiradas.isPending}
               erro={anotarRetiradas.error ? mensagemErro(anotarRetiradas.error) : null}
@@ -823,6 +835,11 @@ function LinhaDoItem({
             {CONDICAO_LABEL[i.condicao]}
           </Selo>
         )}
+        {i.tipo === 'RETIRADO' && (
+          <Selo tom="neutro" pequeno>
+            para {i.almoxarifado}
+          </Selo>
+        )}
       </div>
       <div className="mt-1.5 flex items-start justify-between gap-3">
         <div className="min-w-0">
@@ -907,11 +924,76 @@ function RodapeDaJanela({
 }
 
 /**
+ * Para onde vai o aparelho retirado, no IXC: a van do técnico ou o ILNET
+ * (pedido de 03/12/2026). Nada vem marcado — o técnico escolhe. Sem o ILNET
+ * liberado para o sistema, o botão dele aparece apagado, dizendo por quê.
+ */
+function EscolhaDoDestino({
+  valor,
+  onMudar,
+  almoxDoTecnico,
+  almoxDaBase,
+  varios,
+}: {
+  valor: DestinoDaRetirada | null;
+  onMudar: (d: DestinoDaRetirada) => void;
+  almoxDoTecnico: { nome: string };
+  almoxDaBase: { nome: string } | null;
+  varios: boolean;
+}) {
+  const opcoes: Array<{ valor: DestinoDaRetirada; titulo: string; nome: string; desligado: boolean }> = [
+    { valor: 'TECNICO', titulo: 'Meu almoxarifado', nome: almoxDoTecnico.nome, desligado: false },
+    {
+      valor: 'BASE',
+      titulo: `Almoxarifado ${almoxDaBase?.nome ?? 'ILNET'}`,
+      nome: almoxDaBase ? 'direto na base' : 'não liberado no sistema',
+      desligado: !almoxDaBase,
+    },
+  ];
+  return (
+    <div>
+      <p className="rotulo mb-1.5">{varios ? 'Para onde os aparelhos vão?' : 'Para onde o aparelho vai?'}</p>
+      <div className="grid grid-cols-2 gap-2">
+        {opcoes.map((o) => (
+          <button
+            key={o.valor}
+            type="button"
+            onClick={() => onMudar(o.valor)}
+            disabled={o.desligado}
+            className={`rounded-xl border px-3 py-2.5 text-left transition disabled:opacity-50 ${
+              valor === o.valor
+                ? 'border-brand-400 bg-brand-50 text-brand-800 dark:bg-brand-500/15 dark:text-brand-200'
+                : 'border-tinta-200 text-tinta-700 hover:border-tinta-300'
+            }`}
+          >
+            <span className="block text-[13px] font-semibold">{o.titulo}</span>
+            <span className="block truncate text-[12px] opacity-75">{o.nome}</span>
+          </button>
+        ))}
+      </div>
+      {valor && (
+        <p className="mt-1.5 text-[12px] text-tinta-500">
+          {valor === 'TECNICO'
+            ? 'Volta para o seu almoxarifado no IXC, e fica com você até a base receber.'
+            : `Vai direto para o ${almoxDaBase?.nome ?? 'ILNET'} no IXC. Entregue na base: até ela receber, ` +
+              'continua no seu nome em Recolhidos.'}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/**
  * Os aparelhos que saíram do cliente, escolhidos entre os que o IXC tem em
  * comodato no contrato. Vários de uma vez — a ONU e o roteador —, todos na
- * mesma condição; o que voltou diferente se anota numa segunda vez.
+ * mesma condição e para o mesmo almoxarifado; o que voltou diferente se anota
+ * numa segunda vez.
  */
 function JanelaRetirar({
+  cliente,
+  contratoId,
+  almoxDoTecnico,
+  almoxDaBase,
   comodatos,
   salvando,
   erro,
@@ -919,6 +1001,10 @@ function JanelaRetirar({
   onForaDaLista,
   onFechar,
 }: {
+  cliente: string | null;
+  contratoId: number;
+  almoxDoTecnico: { nome: string };
+  almoxDaBase: { nome: string } | null;
   comodatos: ComodatoParaRetirar[];
   salvando: boolean;
   erro: string | null;
@@ -928,6 +1014,7 @@ function JanelaRetirar({
 }) {
   const [escolhidos, setEscolhidos] = useState<number[]>([]);
   const [condicao, setCondicao] = useState<CondicaoDoRetirado | null>(null);
+  const [destino, setDestino] = useState<DestinoDaRetirada | null>(null);
   const [observacao, setObservacao] = useState('');
   const livres = comodatos.filter((c) => !c.motivo).map((c) => c.comodatoId);
   const todos = livres.length > 0 && livres.every((id) => escolhidos.includes(id));
@@ -941,9 +1028,13 @@ function JanelaRetirar({
 
   return (
     <Janela titulo="Retirei do cliente" onFechar={onFechar}>
+      <div className="mb-3 rounded-xl bg-realce px-3 py-2">
+        <p className="text-[12px] text-tinta-500">Retirado de</p>
+        <p className="text-[14px] font-semibold text-tinta-900">{cliente ?? 'Cliente sem nome no IXC'}</p>
+        {contratoId > 0 && <p className="text-[12px] text-tinta-500">contrato {contratoId}</p>}
+      </div>
       <p className="mb-3 text-[13px] text-tinta-500">
-        O que o IXC tem emprestado neste contrato — marque tudo o que você trouxe. Volta para o seu
-        almoxarifado no IXC, e fica com você até a base receber.
+        O que o IXC tem emprestado neste contrato — marque tudo o que você trouxe.
       </p>
 
       {comodatos.length === 0 ? (
@@ -1017,6 +1108,13 @@ function JanelaRetirar({
             Vale para todos os marcados. Se um voltou diferente, desmarque e anote ele depois.
           </p>
         )}
+        <EscolhaDoDestino
+          valor={destino}
+          onMudar={setDestino}
+          almoxDoTecnico={almoxDoTecnico}
+          almoxDaBase={almoxDaBase}
+          varios={varios}
+        />
         <div>
           <label className="rotulo" htmlFor="os-ret-obs">
             Observação {condicao === 'DEFEITO' ? '(qual o defeito?)' : '(opcional)'}
@@ -1034,8 +1132,10 @@ function JanelaRetirar({
       <RodapeDaJanela erro={erro}>
         <button
           type="button"
-          disabled={escolhidos.length === 0 || !condicao || salvando}
-          onClick={() => condicao && onAnotar({ comodatoIds: escolhidos, condicao, observacao })}
+          disabled={escolhidos.length === 0 || !condicao || !destino || salvando}
+          onClick={() =>
+            condicao && destino && onAnotar({ comodatoIds: escolhidos, condicao, destino, observacao })
+          }
           className="btn btn-primario flex-1 justify-center"
         >
           {salvando

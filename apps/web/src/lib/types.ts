@@ -2511,6 +2511,8 @@ export interface PecaDoProduto {
   situacao: string;
   /** Fora da prateleira (alocada, indisponível) ainda conta no saldo, mas não se move. */
   naPrateleira: boolean;
+  /** De qual cliente veio, quando a última passagem pelas OS foi uma retirada. */
+  veioDe: { cliente: string | null; osIxcId: number; em: string } | null;
 }
 
 /** Um produto com saldo num almoxarifado — o que "mover tudo" levaria. */

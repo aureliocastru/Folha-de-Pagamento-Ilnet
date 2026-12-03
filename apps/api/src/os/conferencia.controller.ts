@@ -13,7 +13,7 @@ import {
 } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { ConferenciaService } from './conferencia.service';
-import { ConferirOsDto } from './dto/os.dto';
+import { ConferirOsDto, EmprestarComodatoDto } from './dto/os.dto';
 
 function quem(req: Request): { nome: string } {
   return { nome: (req.user as { nome?: string } | undefined)?.nome ?? 'alguém sem nome' };
@@ -79,6 +79,26 @@ export class ConferenciaController {
     @Param('comodatoId', ParseIntPipe) comodatoId: number,
   ) {
     return this.conferencia.devolverComodato(osId, comodatoId, quem(req));
+  }
+
+  /** Os aparelhos de cliente na prateleira do almoxarifado ILNET, para pôr num contrato. */
+  @Get('comodato/para-emprestar')
+  paraEmprestar() {
+    return this.conferencia.paraEmprestar();
+  }
+
+  /**
+   * Põe um aparelho do almoxarifado ILNET em comodato no contrato da OS, no
+   * IXC. Devolve o comodato do contrato relido.
+   */
+  @Post('os/:osId/comodato/emprestar')
+  @HttpCode(200)
+  emprestarComodato(
+    @Req() req: Request,
+    @Param('osId', ParseIntPipe) osId: number,
+    @Body() dto: EmprestarComodatoDto,
+  ) {
+    return this.conferencia.emprestarComodato(osId, dto.patrimonioId, quem(req));
   }
 
   /** A imagem de um arquivo da OS, do IXC. Não muda: o navegador pode guardar. */

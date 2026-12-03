@@ -1,24 +1,28 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useState } from 'react';
-import { Aviso, Bloco, CabecalhoPagina, Carregando, Pagina, Selo, Vazio } from '../../components/ui';
+import { Aviso, Bloco, CabecalhoPagina, Carregando, Janela, Pagina, Selo, Vazio } from '../../components/ui';
 import { api, mensagemErro } from '../../lib/api';
 import { abrirArquivo } from '../../lib/arquivo';
+import { combina, semAcento } from '../../lib/busca';
 import {
   MOTIVOS_DE_PROBLEMA,
   SITUACAO_DA_CONFERENCIA,
   diaNaTela,
   horaDoIxc,
+  type AparelhoDoIlnet,
   type ComodatoDevolvido,
   type ComodatoDoContrato,
+  type ComodatoEmprestado,
   type ConferenciaNaTela,
   type DiaNaConferencia,
   type FilaDaConferencia,
   type OsNaConferencia,
   type OsParaConferir,
+  type ParaEmprestar,
   type ProblemaNaTela,
   type Sinal,
 } from '../../lib/conferencia';
-import { ehAprDaOs, ehAssinatura, type ArquivoDaOs } from '../../lib/os';
+import { ehAprDaOs, ehAssinatura, identificacaoDaPeca, type ArquivoDaOs } from '../../lib/os';
 
 /**
  * A conferência das OS fechadas, pelo chefe do almoxarifado.
@@ -33,7 +37,8 @@ import { ehAprDaOs, ehAssinatura, type ArquivoDaOs } from '../../lib/os';
  *
  * O aparelho que sobrou no comodato do contrato (a ONU velha, depois da troca)
  * sai dali mesmo, com o botão ao lado dele: baixa no IXC, e a peça volta para o
- * almoxarifado ILNET.
+ * almoxarifado ILNET. E o que faltou nele entra dali também: "Pôr em comodato"
+ * lista os aparelhos da prateleira do ILNET, e o escolhido vai para o contrato.
  *
  * O problema volta para o técnico, que vê no celular e responde. Quem conferiu
  * marca resolvida depois — e o relatório do mês conta quem acertou de primeira.
@@ -611,6 +616,9 @@ function DetalheDaOs({
  * O comodato do contrato agora, com um botão em cada aparelho para tirá-lo do
  * contrato no IXC — a peça volta para o almoxarifado ILNET. É o acerto da ONU
  * velha que ficou no contrato depois da troca, sem precisar ir ao IXC.
+ *
+ * E o caminho de volta: "Pôr em comodato" escolhe um aparelho da prateleira
+ * do ILNET e o põe no contrato — o que está com o cliente e faltava lá.
  */
 function ComodatoAgora({
   osId,
@@ -623,19 +631,40 @@ function ComodatoAgora({
 }) {
   const qc = useQueryClient();
   const [feito, setFeito] = useState<{ texto: string; aviso: string | null } | null>(null);
+  const [escolhendo, setEscolhendo] = useState(false);
+
+  /** O comodato relido entra na tela na hora; a OS é relida por trás, para os avisos. */
+  function comodatoMudou(comodatoDoContrato: ComodatoDoContrato[]) {
+    qc.setQueryData<OsParaConferir>(['os', 'conferencia', 'os', osId], (antes) =>
+      antes ? { ...antes, comodatoDoContrato } : antes,
+    );
+    void qc.invalidateQueries({ queryKey: ['os', 'conferencia', 'os', osId] });
+    void qc.invalidateQueries({ queryKey: ['os', 'conferencia', 'dia'] });
+    void qc.invalidateQueries({ queryKey: ['os', 'conferencia', 'para-emprestar'] });
+  }
+
   const devolver = useMutation({
     mutationFn: async (c: ComodatoDoContrato) =>
       (await api.post<ComodatoDevolvido>(`/os/conferencia/os/${osId}/comodato/${c.comodatoId}/devolver`)).data,
     onSuccess: (r, c) => {
-      // O aparelho sai da lista na hora; a OS é relida por trás, para os avisos.
-      qc.setQueryData<OsParaConferir>(['os', 'conferencia', 'os', osId], (antes) =>
-        antes ? { ...antes, comodatoDoContrato: r.comodatoDoContrato } : antes,
-      );
-      void qc.invalidateQueries({ queryKey: ['os', 'conferencia', 'os', osId] });
-      void qc.invalidateQueries({ queryKey: ['os', 'conferencia', 'dia'] });
+      comodatoMudou(r.comodatoDoContrato);
       setFeito({ texto: `${c.descricao ?? 'Aparelho'} saiu do contrato e voltou para ${r.destino}.`, aviso: r.aviso });
     },
     onError: () => setFeito(null),
+  });
+
+  const emprestar = useMutation({
+    mutationFn: async (a: AparelhoDoIlnet) =>
+      (
+        await api.post<ComodatoEmprestado>(`/os/conferencia/os/${osId}/comodato/emprestar`, {
+          patrimonioId: a.patrimonioId,
+        })
+      ).data,
+    onSuccess: (r, a) => {
+      comodatoMudou(r.comodatoDoContrato);
+      setEscolhendo(false);
+      setFeito({ texto: `${a.descricao} saiu de ${r.origem} e foi para o contrato ${contratoId}.`, aviso: r.aviso });
+    },
   });
 
   function tirar(c: ComodatoDoContrato) {
@@ -649,7 +678,26 @@ function ComodatoAgora({
   }
 
   return (
-    <Bloco titulo={`Comodato do contrato ${contratoId} agora`}>
+    <Bloco
+      titulo={`Comodato do contrato ${contratoId} agora`}
+      acao={
+        contratoId > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              emprestar.reset();
+              setFeito(null);
+              setEscolhendo(true);
+            }}
+            disabled={devolver.isPending}
+            title="Escolhe um aparelho do almoxarifado ILNET e põe em comodato neste contrato, no IXC"
+            className="btn btn-neutro btn-p shrink-0"
+          >
+            Pôr em comodato
+          </button>
+        )
+      }
+    >
       {comodato.length === 0 ? (
         <p className="text-[13px] text-tinta-500">Nenhum aparelho emprestado.</p>
       ) : (
@@ -698,7 +746,125 @@ function ComodatoAgora({
       {devolver.isError && (
         <p className="mt-2 text-[13px] text-rose-600 dark:text-rose-300">{mensagemErro(devolver.error)}</p>
       )}
+      {escolhendo && (
+        <JanelaPorEmComodato
+          contratoId={contratoId}
+          enviando={emprestar.isPending}
+          erro={emprestar.isError ? mensagemErro(emprestar.error) : null}
+          onEscolher={(a) => emprestar.mutate(a)}
+          onFechar={() => setEscolhendo(false)}
+        />
+      )}
     </Bloco>
+  );
+}
+
+/**
+ * Os aparelhos de cliente na prateleira do ILNET, lidos agora do IXC, com a
+ * busca por MAC, série ou número — é assim que se acha a peça que está com o
+ * cliente. Tocar num deles pergunta antes de gravar no contrato.
+ */
+function JanelaPorEmComodato({
+  contratoId,
+  enviando,
+  erro,
+  onEscolher,
+  onFechar,
+}: {
+  contratoId: number;
+  enviando: boolean;
+  erro: string | null;
+  onEscolher: (a: AparelhoDoIlnet) => void;
+  onFechar: () => void;
+}) {
+  const [busca, setBusca] = useState('');
+  const lista = useQuery({
+    queryKey: ['os', 'conferencia', 'para-emprestar'],
+    queryFn: async () => (await api.get<ParaEmprestar>('/os/conferencia/comodato/para-emprestar')).data,
+    staleTime: 0,
+  });
+  const termo = semAcento(busca.trim());
+  const aparelhos = lista.data?.aparelhos ?? [];
+  const mostrados = termo
+    ? aparelhos.filter((a) => combina([a.descricao, a.mac, a.numeroSerie, a.numeroPatrimonial], termo))
+    : aparelhos;
+  const origem = lista.data?.almoxarifado ?? 'ILNET';
+
+  function escolher(a: AparelhoDoIlnet) {
+    const qual = [a.descricao, identificacaoDaPeca(a)].filter(Boolean).join(', ');
+    if (!confirm(`Pôr ${qual} em comodato no contrato ${contratoId}, no IXC?\n\nO aparelho sai do almoxarifado ${origem}.`)) {
+      return;
+    }
+    onEscolher(a);
+  }
+
+  return (
+    <Janela titulo={`Pôr em comodato no contrato ${contratoId}`} onFechar={onFechar} media>
+      <p className="mb-3 text-[13px] text-tinta-500">
+        Os aparelhos de cliente que o IXC tem na prateleira de <strong>{origem}</strong>. O escolhido sai de lá e
+        fica emprestado neste contrato.
+      </p>
+      {lista.isLoading && <Carregando texto={`Lendo a prateleira de ${origem} no IXC…`} />}
+      {lista.isError && <Aviso tom="erro">{mensagemErro(lista.error)}</Aviso>}
+      {lista.data?.semListaDeAparelhos && (
+        <Aviso tom="atencao">
+          A base ainda não marcou nenhum modelo como aparelho de cliente (tela Lista da OS). Sem ela não dá para
+          separar aparelho de ferramenta.
+        </Aviso>
+      )}
+      {lista.data && !lista.data.semListaDeAparelhos && (
+        <>
+          <input
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+            placeholder="Buscar por MAC, série, número ou modelo…"
+            className="campo mb-3"
+            autoComplete="off"
+            aria-label="Buscar aparelho"
+            autoFocus
+          />
+          {mostrados.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-tinta-300 px-4 py-5 text-center text-[13px] text-tinta-500">
+              {aparelhos.length === 0
+                ? `Nenhum aparelho de cliente disponível em ${origem} no IXC.`
+                : 'Nenhum aparelho com esse número.'}
+            </p>
+          ) : (
+            <ul className="max-h-[50vh] space-y-1.5 overflow-y-auto">
+              {mostrados.slice(0, 200).map((a) => (
+                <li key={a.patrimonioId}>
+                  <button
+                    type="button"
+                    onClick={() => escolher(a)}
+                    disabled={enviando}
+                    className="flex w-full items-start justify-between gap-3 rounded-xl border border-tinta-200 px-3.5 py-2.5 text-left transition hover:border-brand-400 hover:bg-brand-500/5 disabled:opacity-60"
+                  >
+                    <span className="min-w-0">
+                      <span className="block text-[14px] font-medium text-tinta-900">{a.descricao}</span>
+                      <span className="block break-all text-[12px] text-tinta-500">
+                        {identificacaoDaPeca(a) || `peça ${a.patrimonioId}`}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-[13px] font-medium text-brand-700 dark:text-brand-300">Pôr</span>
+                  </button>
+                </li>
+              ))}
+              {mostrados.length > 200 && (
+                <li className="px-1 pt-1 text-[12px] text-tinta-400">
+                  Mostrando 200 de {mostrados.length}. Busque pelo número para achar o seu.
+                </li>
+              )}
+            </ul>
+          )}
+        </>
+      )}
+      {enviando && <p className="mt-3 text-[13px] text-tinta-500">Gravando no contrato, no IXC…</p>}
+      {erro && (
+        <p className="mt-3 rounded-xl bg-rose-50 px-3 py-2.5 text-[13px] text-rose-700 dark:bg-rose-500/15 dark:text-rose-200">
+          {erro}
+        </p>
+      )}
+    </Janela>
   );
 }
 

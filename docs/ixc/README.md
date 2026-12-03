@@ -40,6 +40,7 @@ Troque `BUSCA` pelo que procura (`baixa`, `fornecedor`, `auditoria`…).
 | OS do técnico (ler) | `su_oss_chamado` por `id_tecnico` | documentado; `id_tecnico` é o `funcionarios.id` (o `ixcId` daqui). A `prioridade` (B, N, A, C) é a da descrição dos campos — o exemplo do "inserir" manda "1", e a base ainda não foi lida para ver qual vale |
 | Aparelho instalado na OS | `su_oss_mov_comodato_wiz` (POST) | documentado — **ainda não conferido contra a base** (ver abaixo) |
 | Aparelho retirado do cliente | `baixar_comodato_23069` | documentado — **ainda não conferido contra a base** |
+| Aparelho posto no contrato pela conferência (do almoxarifado ILNET) | `cliente_contrato_comodato` (POST, "Comodato - Patrimônio (inserir)") | documentado; vai com `tipo: "S"`, e não o "E" do exemplo — é o que as linhas emprestadas da base têm (lidas em 03/12/2026). **O POST ainda não foi conferido contra a base**: a releitura do contrato e da peça (`avisoDoEmprestimo`) diz se não bateu |
 | Material gasto na OS | `su_oss_mov_produto` (POST) | documentado — **ainda não conferido contra a base** |
 | O almoxarifado do técnico | `usuarios.funcionario` → `almox_usuario` (padrão) | documentado (fluxo "Produtos do técnico") |
 | Finalizar a OS | `su_oss_chamado_fechar` (POST) | documentado — **ainda não conferido contra a base**: as datas vão "DD/MM/AAAA HH:MM:SS" sem prova, e a OS com processo pediria o "Finalizar com tarefa" |
