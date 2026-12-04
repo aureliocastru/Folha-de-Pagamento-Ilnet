@@ -13,8 +13,8 @@
  *  - `radusuarios` (`id_login`) — o login do cliente, se está no ar, a caixa
  *    e a porta onde a fibra dele termina, com o nome da caixa lido de
  *    `rad_caixa_ftth` ("R17A_CTO07", que é o que está escrito nela no poste),
- *    e o usuário e a senha do router, para o técnico entrar no aparelho do
- *    cliente (pedido de 30/11/2026);
+ *    e o usuário e as senhas do router, para o técnico entrar no aparelho do
+ *    cliente (pedido de 30/11/2026; a segunda senha, de 04/12/2026);
  *  - `cidade` (`id_cidade`) com a `uf` — o nome da cidade e a sigla.
  *
  * **Nada daqui se escreve.** A ficha é leitura: o que o técnico faz na OS
@@ -30,10 +30,6 @@
  *    nada aqui;
  *  - **a senha do cliente na central** (`cliente.senha`) — não é dado de
  *    serviço, e ninguém precisa dela no portão;
- *  - **a segunda senha do router** (`radusuarios.senha_router2`) — não é do
- *    cliente: nos 400 logins ativos mais recentes ela tem só 7 valores, os
- *    mesmos para todo mundo (conferido em 30/11/2026). A senha do router que
- *    vai para a ficha é a `senha_router1`, uma para cada cliente;
  *  - **o protocolo e a filial** — o técnico não usa nenhum dos dois no
  *    serviço, e eles empurravam para baixo o que ele usa (pedido de
  *    26/11/2026);
@@ -141,6 +137,12 @@ export interface LoginDaFicha {
    * preenchida em todos os 400 logins ativos mais recentes (30/11/2026).
    */
   senhaDoRouter: string | null;
+  /**
+   * A segunda senha do router (`senha_router2`), quando o login tem uma. Não
+   * é uma por cliente como a primeira: nos 400 logins ativos mais recentes ela
+   * tem só 7 valores (30/11/2026). Entrou na ficha a pedido de 04/12/2026.
+   */
+  senhaDoRouter2: string | null;
 }
 
 /** A ficha inteira, como a tela do técnico a recebe. */
@@ -329,6 +331,7 @@ export function lerLoginDaFicha(
     // Sem o `texto()`: uma senha "0" é senha, não vazio. Só os espaços das
     // pontas saem, que ninguém digita na tela do router.
     senhaDoRouter: String(bruto?.senha_router1 ?? '').trim() || null,
+    senhaDoRouter2: String(bruto?.senha_router2 ?? '').trim() || null,
   };
 }
 

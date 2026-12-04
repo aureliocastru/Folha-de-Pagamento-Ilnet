@@ -202,6 +202,13 @@ export function CampoFichaDaOs() {
                   )
                 }
               />
+              {/* A segunda senha só aparece quando o login tem uma (pedido de 04/12/2026). */}
+              {f.login.senhaDoRouter2 && (
+                <Linha
+                  rotulo="Senha router 2"
+                  valor={<TextoComCopiar texto={f.login.senhaDoRouter2} copiar={f.login.senhaDoRouter2} />}
+                />
+              )}
               {(f.login.caixaId !== null || f.login.porta) && (
                 <Linha
                   rotulo="Caixa e porta"

@@ -93,7 +93,7 @@ const LOGIN: Record<string, unknown> = {
   ultima_conexao_inicial: '2026-10-23 08:39:50',
   sinal_ultimo_atendimento: '',
   // Inventadas, no formato das de produção: a do cliente com 8 letras e
-  // números, e a segunda, que é a mesma para todo mundo.
+  // números, e a segunda, que se repete entre clientes.
   usuario_router1: 'admin',
   senha_router1: 'Qa7k2m9x',
   senha_router2: 'SenhaGeral2026',
@@ -212,15 +212,24 @@ describe('montarFicha', () => {
     expect(ficha().login).toMatchObject({ usuarioDoRouter: 'admin', senhaDoRouter: 'Qa7k2m9x' });
   });
 
-  it('a segunda senha do router, a que é igual para todo mundo, não sai na ficha', () => {
-    expect(JSON.stringify(ficha())).not.toContain('SenhaGeral2026');
+  it('a segunda senha do router também vai para o técnico', () => {
+    expect(ficha().login).toMatchObject({ senhaDoRouter2: 'SenhaGeral2026' });
   });
 
   it('login sem senha do router no IXC fica sem ela', () => {
-    const semSenha = { ...LOGIN, usuario_router1: '', senha_router1: '  ' };
+    const semSenha = { ...LOGIN, usuario_router1: '', senha_router1: '  ', senha_router2: '' };
     expect(ficha({ login: semSenha }).login).toMatchObject({
       usuarioDoRouter: null,
       senhaDoRouter: null,
+      senhaDoRouter2: null,
+    });
+  });
+
+  it('login sem a segunda senha fica só com a primeira', () => {
+    const { senha_router2: _, ...semSegunda } = LOGIN;
+    expect(ficha({ login: semSegunda }).login).toMatchObject({
+      senhaDoRouter: 'Qa7k2m9x',
+      senhaDoRouter2: null,
     });
   });
 

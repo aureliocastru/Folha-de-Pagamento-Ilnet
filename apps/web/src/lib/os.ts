@@ -336,6 +336,8 @@ export interface LoginDaFicha {
   usuarioDoRouter: string | null;
   /** A senha do router do cliente, uma para cada um. */
   senhaDoRouter: string | null;
+  /** A segunda senha do router, quando o login tem uma. */
+  senhaDoRouter2: string | null;
 }
 
 /**
