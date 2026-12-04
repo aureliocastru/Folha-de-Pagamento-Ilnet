@@ -722,15 +722,42 @@ export function ehAprDaOs(a: Pick<ArquivoDaOs, 'descricao'>): boolean {
   return a.descricao.trim().toLowerCase().startsWith(DESCRICAO_DA_APR.toLowerCase());
 }
 
+/** Um app do passo "Apps", e o que se aceita quando ele não é instalado. */
+export interface AppDaLista {
+  codigo: string;
+  nome: string;
+  /** Os motivos de sempre para não instalar — os botões da janela. */
+  motivos: readonly string[];
+  /**
+   * Por que o app é obrigatório, quando é. Aí não instalar só vale com um dos
+   * `motivos` — nada de "não quis", nada de motivo escrito à mão. Null: o
+   * técnico pode escrever outro motivo.
+   */
+  obrigatorio: string | null;
+}
+
 /**
  * Os apps que o técnico oferece ao cliente em toda OS, no passo "Apps" da
  * finalização (pedido de 04/12/2026): um botão para cada. Instalou, a foto é
  * obrigatória; não instalou, diz por quê, e a foto é opcional.
+ *
+ * O SAC é obrigatório (pedido de 04/12/2026): o cliente precisa dele para
+ * pagar. Sem instalar, só se ele já tinha, ou se o aparelho dele não aceita.
  */
 export const APPS_DA_FINALIZACAO = [
-  { codigo: 'CAS_TV', nome: 'CAS TV' },
-  { codigo: 'SAC', nome: 'SAC' },
-] as const;
+  {
+    codigo: 'CAS_TV',
+    nome: 'CAS TV',
+    motivos: ['O cliente já tinha', 'O cliente não quis', 'O aparelho do cliente não aceita'],
+    obrigatorio: null,
+  },
+  {
+    codigo: 'SAC',
+    nome: 'SAC',
+    motivos: ['O cliente já tinha', 'O aparelho do cliente não aceita'],
+    obrigatorio: 'o cliente precisa dele para pagar',
+  },
+] as const satisfies readonly AppDaLista[];
 
 export type CodigoDoApp = (typeof APPS_DA_FINALIZACAO)[number]['codigo'];
 

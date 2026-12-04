@@ -252,7 +252,7 @@ describe('motivoParaNaoFinalizar', () => {
       semAssinatura: null as string | null,
       apps: [
         { app: 'CAS_TV', instalado: true, motivo: null },
-        { app: 'SAC', instalado: false, motivo: 'O cliente não quis' },
+        { app: 'SAC', instalado: false, motivo: 'O cliente já tinha' },
       ] as AppNaFinalizacao[],
     },
     aparelhos: 0,
@@ -345,6 +345,35 @@ describe('motivoParaNaoFinalizar', () => {
         { app: 'CAS_TV', instalado: false, motivo: 'Celular do cliente sem espaço' },
         { app: 'SAC', instalado: true, motivo: null },
       ], ['SAC', 'CAS_TV']),
+    ).toBeNull();
+  });
+
+  it('o SAC é obrigatório: sem instalar, só se o cliente já tinha ou o aparelho não aceita', () => {
+    const casTv = { app: 'CAS_TV' as const, instalado: false, motivo: 'O cliente não quis' };
+    const sac = (motivo: string) =>
+      motivoParaNaoFinalizar({
+        ...base,
+        pedido: { ...base.pedido, apps: [casTv, { app: 'SAC', instalado: false, motivo }] },
+        fotosDosApps: new Set(),
+      });
+
+    expect(sac('O cliente não quis')).toMatch(/O app SAC é obrigatório: o cliente precisa dele para pagar/);
+    expect(sac('Estava sem tempo')).toMatch(/"O cliente já tinha" ou "O aparelho do cliente não aceita"/);
+    expect(sac('O cliente já tinha')).toBeNull();
+    expect(sac(' O aparelho do cliente não aceita ')).toBeNull();
+    // O CAS TV não é obrigatório: "não quis" e o motivo escrito à mão valem.
+    expect(
+      motivoParaNaoFinalizar({
+        ...base,
+        pedido: {
+          ...base.pedido,
+          apps: [
+            { app: 'CAS_TV', instalado: false, motivo: 'TV do cliente é antiga' },
+            { app: 'SAC', instalado: false, motivo: 'O cliente já tinha' },
+          ],
+        },
+        fotosDosApps: new Set(),
+      }),
     ).toBeNull();
   });
 

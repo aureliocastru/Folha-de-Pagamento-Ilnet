@@ -152,6 +152,13 @@ export function ehAprDaOs(a: ArquivoDaOs): boolean {
 export interface AppParaInstalar {
   codigo: string;
   nome: string;
+  /** Os motivos de sempre para não instalar — os botões da janela. */
+  motivos: string[];
+  /**
+   * Por que o app é obrigatório, quando é (o SAC: "o cliente precisa dele para
+   * pagar"). Aí não instalar só vale com um dos `motivos`, sem "outro motivo".
+   */
+  obrigatorio: string | null;
 }
 
 /** O que o técnico disse de um app: instalou, ou por que não. */

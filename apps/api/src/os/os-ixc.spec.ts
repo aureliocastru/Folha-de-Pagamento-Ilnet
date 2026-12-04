@@ -597,12 +597,12 @@ describe('os apps da finalização', () => {
     expect(
       mensagemDoFechamento('Troquei a ONU.', 'Cleyson', { assinadaPor: 'Maria', semAssinatura: null }, [
         { app: 'CAS_TV', instalado: true, motivo: null },
-        { app: 'SAC', instalado: false, motivo: 'O cliente não quis.' },
+        { app: 'SAC', instalado: false, motivo: 'O cliente já tinha.' },
       ]),
     ).toBe(
       'Troquei a ONU.\n\n' +
         'App CAS TV: instalado — a foto está nos arquivos da OS.\n' +
-        'App SAC: não instalado — O cliente não quis.\n' +
+        'App SAC: não instalado — O cliente já tinha.\n' +
         'Assinada por Maria — a assinatura está nos arquivos da OS.\n' +
         '— Finalizada pelo celular por Cleyson.',
     );

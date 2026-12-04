@@ -54,7 +54,7 @@ export interface ParaFinalizar {
     assinaturaObrigatoria: boolean;
   };
   /** Os apps do passo "Apps", na ordem dos botões. */
-  apps: Array<{ codigo: CodigoDoApp; nome: string }>;
+  apps: Array<{ codigo: CodigoDoApp; nome: string; motivos: string[]; obrigatorio: string | null }>;
   /** Por que esta OS não se finaliza pelo celular — mostrado antes de preencher. */
   recusa: string | null;
   /** A finalização já começada (pendente ou recusada), para preencher de novo. */
@@ -169,7 +169,12 @@ export class FinalizacaoService {
         fotosExigidas: assunto.fotosExigidas,
         assinaturaObrigatoria: assunto.assinaturaObrigatoria,
       },
-      apps: APPS_DA_FINALIZACAO.map((a) => ({ codigo: a.codigo, nome: a.nome })),
+      apps: APPS_DA_FINALIZACAO.map((a) => ({
+        codigo: a.codigo,
+        nome: a.nome,
+        motivos: [...a.motivos],
+        obrigatorio: a.obrigatorio,
+      })),
       recusa:
         os.status === 'F'
           ? 'A OS já está finalizada no IXC.'
