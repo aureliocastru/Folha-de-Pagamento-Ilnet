@@ -723,6 +723,76 @@ export function ehAprDaOs(a: Pick<ArquivoDaOs, 'descricao'>): boolean {
 }
 
 /**
+ * Os apps que o técnico oferece ao cliente em toda OS, no passo "Apps" da
+ * finalização (pedido de 04/12/2026): um botão para cada. Instalou, a foto é
+ * obrigatória; não instalou, diz por quê, e a foto é opcional.
+ */
+export const APPS_DA_FINALIZACAO = [
+  { codigo: 'CAS_TV', nome: 'CAS TV' },
+  { codigo: 'SAC', nome: 'SAC' },
+] as const;
+
+export type CodigoDoApp = (typeof APPS_DA_FINALIZACAO)[number]['codigo'];
+
+export const CODIGOS_DOS_APPS: readonly string[] = APPS_DA_FINALIZACAO.map((a) => a.codigo);
+
+export function ehCodigoDeApp(v: unknown): v is CodigoDoApp {
+  return typeof v === 'string' && CODIGOS_DOS_APPS.includes(v);
+}
+
+export function nomeDoApp(codigo: CodigoDoApp): string {
+  return APPS_DA_FINALIZACAO.find((a) => a.codigo === codigo)?.nome ?? codigo;
+}
+
+/**
+ * A descrição da foto de um app na aba "Arquivos" da OS: "App CAS TV". É por
+ * ela que a foto se reconhece (`appDaFoto`) — conta para o app, e não para as
+ * fotos do serviço que o assunto exige.
+ */
+export function descricaoDaFotoDoApp(codigo: CodigoDoApp): string {
+  return `App ${nomeDoApp(codigo)}`;
+}
+
+/** De qual app é a foto, pela descrição. Null quando não é foto de app. */
+export function appDaFoto(a: Pick<ArquivoDaOs, 'descricao'>): CodigoDoApp | null {
+  const descricao = a.descricao.trim().toLowerCase();
+  const achado = APPS_DA_FINALIZACAO.find((app) => {
+    const prefixo = descricaoDaFotoDoApp(app.codigo).toLowerCase();
+    // "App SAC" não pode pegar um "App SACOLA": depois do nome, só o fim ou um separador.
+    return descricao === prefixo || (descricao.startsWith(prefixo) && /^[\s—–:-]/.test(descricao.slice(prefixo.length)));
+  });
+  return achado?.codigo ?? null;
+}
+
+/** O que o técnico disse de um app: instalou, ou por que não. */
+export interface AppNaFinalizacao {
+  app: CodigoDoApp;
+  instalado: boolean;
+  /** Por que não instalou. Null quando instalou. */
+  motivo: string | null;
+}
+
+/**
+ * Os apps guardados na finalização (coluna JSON), relidos com cuidado: o que
+ * não for um app conhecido, com a resposta certa, fica de fora.
+ */
+export function lerAppsDaFinalizacao(json: unknown): AppNaFinalizacao[] {
+  if (!Array.isArray(json)) return [];
+  const lidos: AppNaFinalizacao[] = [];
+  for (const v of json) {
+    if (!v || typeof v !== 'object') continue;
+    const { app, instalado, motivo } = v as Record<string, unknown>;
+    if (!ehCodigoDeApp(app) || typeof instalado !== 'boolean' || lidos.some((l) => l.app === app)) continue;
+    lidos.push({
+      app,
+      instalado,
+      motivo: !instalado && typeof motivo === 'string' && motivo.trim() ? motivo.trim() : null,
+    });
+  }
+  return lidos;
+}
+
+/**
  * Os campos de texto de um arquivo anexado à OS (`POST /su_oss_chamado_arquivos`,
  * "Arquivos › Arquivos (inserir)"). O arquivo vai ao lado, no multipart do
  * `IxcClient.upload`. A descrição é o que a aba de arquivos da OS lista; a
@@ -785,7 +855,8 @@ export interface AssinaturaDoFechamento {
 
 /**
  * A mensagem que fica na OS: o relato do técnico, e de onde veio — quem lê a
- * OS no IXC precisa saber que ela foi finalizada pelo celular, e por quem. E a
+ * OS no IXC precisa saber que ela foi finalizada pelo celular, e por quem. Os
+ * apps: instalou cada um (a foto está nos arquivos da OS), ou por que não. E a
  * assinatura: quem assinou (a imagem está nos arquivos da OS), ou por que o
  * cliente não assinou.
  */
@@ -793,13 +864,21 @@ export function mensagemDoFechamento(
   relato: string,
   tecnico: string,
   assinatura: AssinaturaDoFechamento = { assinadaPor: null, semAssinatura: null },
+  apps: AppNaFinalizacao[] = [],
 ): string {
+  const linhasDosApps = apps
+    .map((a) =>
+      a.instalado
+        ? `App ${nomeDoApp(a.app)}: instalado — a foto está nos arquivos da OS.\n`
+        : `App ${nomeDoApp(a.app)}: não instalado — ${(a.motivo ?? 'sem motivo').trim().replace(/\.$/, '')}.\n`,
+    )
+    .join('');
   const linhaDaAssinatura = assinatura.assinadaPor
     ? `Assinada por ${assinatura.assinadaPor.trim()} — a assinatura está nos arquivos da OS.\n`
     : assinatura.semAssinatura
       ? `O cliente não assinou: ${assinatura.semAssinatura.trim()}.\n`
       : '';
-  return `${relato.trim()}\n\n${linhaDaAssinatura}— Finalizada pelo celular por ${tecnico}.`;
+  return `${relato.trim()}\n\n${linhasDosApps}${linhaDaAssinatura}— Finalizada pelo celular por ${tecnico}.`;
 }
 
 /**

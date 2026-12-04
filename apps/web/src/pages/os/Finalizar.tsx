@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tan
 import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { AssinaturaCanvas, type AssinaturaCanvasRef } from '../../components/AssinaturaCanvas';
-import { Aviso, Carregando, Selo } from '../../components/ui';
+import { Aviso, Carregando, Janela, Selo } from '../../components/ui';
 import { api, mensagemErro } from '../../lib/api';
 import { reduzirFoto } from '../../lib/foto';
 import {
@@ -13,9 +13,12 @@ import {
   TIPO_TOM,
   ehAprDaOs,
   ehAssinatura,
+  ehFotoDeApp,
+  ehFotoDoApp,
   identificacaoDaPeca,
   quantidadeComUnidade,
   quemAssinou,
+  type AppParaInstalar,
   type ArquivoDaOs,
   type OsAberta,
   type ParaFinalizar,
@@ -32,10 +35,14 @@ import {
  * 2. **Fotos** — tiradas na hora ou escolhidas da galeria, quantas o técnico
  *    quiser, cada uma com a sua descrição. Vão direto para a aba "Arquivos" da
  *    OS no IXC, uma por vez, no toque de anexar; nada fica guardado aqui.
- * 3. **Assinatura do cliente** — no quadro, em tela cheia, com o nome de quem
+ * 3. **Apps** — um botão para cada app que se oferece ao cliente (o CAS TV e
+ *    o SAC, pedido de 04/12/2026). Instalou: a foto do app instalado é
+ *    obrigatória, e vai para os arquivos da OS como "App CAS TV". Não
+ *    instalou: o motivo é obrigatório, e a foto, opcional.
+ * 4. **Assinatura do cliente** — no quadro, em tela cheia, com o nome de quem
  *    assina. Vai direto para os arquivos da OS no IXC, como a do app do IXC.
  *    No assunto que não a exige, o técnico pode dizer por que não houve.
- * 4. **Conferir e finalizar** — o resumo, com o que ainda não foi ao IXC (vai
+ * 5. **Conferir e finalizar** — o resumo, com o que ainda não foi ao IXC (vai
  *    antes do fechamento), e a localização do celular.
  *
  * O que cada OS pede vem do assunto no IXC: o aparelho ou o produto exigido,
@@ -46,12 +53,13 @@ export function CampoFinalizar() {
   const { osId } = useParams<{ osId: string }>();
   const id = Number(osId);
   const qc = useQueryClient();
-  const [passo, setPasso] = useState<'relato' | 'fotos' | 'assinatura' | 'conferir'>('relato');
+  const [passo, setPasso] = useState<'relato' | 'fotos' | 'apps' | 'assinatura' | 'conferir'>('relato');
   const [relato, setRelato] = useState('');
   const [inicio, setInicio] = useState('');
   const [fotos, setFotos] = useState<FotoParaAnexar[]>([]);
   const [assinadaPor, setAssinadaPor] = useState<string | null>(null);
   const [semAssinatura, setSemAssinatura] = useState<string | null>(null);
+  const [respostas, setRespostas] = useState<Record<string, RespostaDoApp>>({});
   const [resultado, setResultado] = useState<ResultadoDaFinalizacao | null>(null);
   const preenchido = useRef(false);
 
@@ -90,6 +98,7 @@ export function CampoFinalizar() {
     setInicio(paraCampoDeHora(antes.inicio));
     setAssinadaPor(antes.assinadaPor);
     setSemAssinatura(antes.semAssinatura);
+    setRespostas(Object.fromEntries(antes.apps.map((a) => [a.app, { instalado: a.instalado, motivo: a.motivo ?? '' }])));
   }, [dados.data]);
 
   const finalizar = useMutation({
@@ -104,6 +113,11 @@ export function CampoFinalizar() {
               : undefined,
           assinadaPor: assinadaPor ?? undefined,
           semAssinatura: assinadaPor ? undefined : (semAssinatura ?? undefined),
+          apps: (dados.data?.apps ?? []).flatMap((a) => {
+            const r = respostas[a.codigo];
+            if (!r) return [];
+            return [{ app: a.codigo, instalado: r.instalado, motivo: r.instalado ? undefined : r.motivo.trim() }];
+          }),
         })
       ).data,
     onSuccess: setResultado,
@@ -147,16 +161,17 @@ export function CampoFinalizar() {
         </>
       ) : d && aberta.data ? (
         <>
-          <ol className="grid grid-cols-4 gap-1.5 text-[12px] font-medium leading-tight">
+          <ol className="grid grid-cols-5 gap-1 text-[11px] font-medium leading-tight">
             {[
               { qual: 'relato', rotulo: 'Relato' },
               { qual: 'fotos', rotulo: 'Fotos' },
+              { qual: 'apps', rotulo: 'Apps' },
               { qual: 'assinatura', rotulo: 'Assinatura' },
               { qual: 'conferir', rotulo: 'Conferir' },
             ].map((p, i) => (
               <li
                 key={p.qual}
-                className={`rounded-lg px-2 py-1.5 text-center ${
+                className={`truncate rounded-lg px-1 py-1.5 text-center ${
                   passo === p.qual
                     ? 'bg-brand-500/10 text-brand-800 dark:text-brand-200'
                     : 'bg-tinta-100 text-tinta-500'
@@ -224,7 +239,18 @@ export function CampoFinalizar() {
               onFotos={setFotos}
               arquivos={arquivos}
               exigidas={d.assunto.fotosExigidas}
+              apps={d.apps}
               onVoltar={() => setPasso('relato')}
+              onContinuar={() => setPasso('apps')}
+            />
+          ) : passo === 'apps' ? (
+            <PassoDosApps
+              osId={id}
+              apps={d.apps}
+              respostas={respostas}
+              onResposta={(codigo, r) => setRespostas((antes) => ({ ...antes, [codigo]: r }))}
+              arquivos={arquivos}
+              onVoltar={() => setPasso('fotos')}
               onContinuar={() => setPasso('assinatura')}
             />
           ) : passo === 'assinatura' ? (
@@ -243,7 +269,7 @@ export function CampoFinalizar() {
                 setSemAssinatura(motivo);
                 if (motivo) setAssinadaPor(null);
               }}
-              onVoltar={() => setPasso('fotos')}
+              onVoltar={() => setPasso('apps')}
               onContinuar={() => setPasso('conferir')}
             />
           ) : (
@@ -255,6 +281,7 @@ export function CampoFinalizar() {
               arquivos={arquivos.data}
               assinadaPor={assinadaPor}
               semAssinatura={semAssinatura}
+              respostas={respostas}
               gps={gps}
               onGpsDeNovo={gpsDeNovo}
               enviando={finalizar.isPending}
@@ -303,6 +330,7 @@ function PassoDasFotos({
   onFotos,
   arquivos,
   exigidas,
+  apps,
   onVoltar,
   onContinuar,
 }: {
@@ -311,6 +339,8 @@ function PassoDasFotos({
   onFotos: (fotos: FotoParaAnexar[]) => void;
   arquivos: UseQueryResult<ArquivoDaOs[]>;
   exigidas: number;
+  /** As fotos dos apps ficam na mesma aba, mas não são do serviço. */
+  apps: AppParaInstalar[];
   onVoltar: () => void;
   onContinuar: () => void;
 }) {
@@ -326,9 +356,9 @@ function PassoDasFotos({
 
   const naOs = arquivos.data ?? [];
   // Sem a lista do IXC não dá para contar: quem decide é a API, ao finalizar.
-  // A assinatura e o PDF da APR ficam na mesma aba, mas não são foto.
+  // A assinatura, o PDF da APR e as fotos dos apps ficam na mesma aba, mas não são foto do serviço.
   const faltam = arquivos.data
-    ? Math.max(0, exigidas - naOs.filter((a) => !ehAssinatura(a) && !ehAprDaOs(a)).length)
+    ? Math.max(0, exigidas - naOs.filter((a) => !ehAssinatura(a) && !ehAprDaOs(a) && !ehFotoDeApp(a, apps)).length)
     : 0;
   const ocupado = anexando !== null;
 
@@ -518,6 +548,332 @@ function PassoDasFotos({
         </button>
       </div>
     </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Os apps
+// ---------------------------------------------------------------------------
+
+/** O que o técnico respondeu de um app, ainda na tela. */
+interface RespostaDoApp {
+  instalado: boolean;
+  motivo: string;
+}
+
+/** Os motivos de sempre para não instalar; "Outro" abre o campo. */
+const MOTIVOS_SEM_APP = ['O cliente já tinha', 'O cliente não quis', 'O aparelho do cliente não aceita'];
+
+/** O app está respondido, e do jeito que a API aceita? */
+function appPronto(r: RespostaDoApp | undefined, fotosDoApp: number): boolean {
+  if (!r) return false;
+  return r.instalado ? fotosDoApp > 0 : r.motivo.trim().length >= 3;
+}
+
+/**
+ * Um botão para cada app (pedido de 04/12/2026). Cada um abre a janela onde o
+ * técnico diz se instalou — com a foto do app instalado — ou por que não. Só
+ * segue com todos respondidos; a API confere de novo, com a aba "Arquivos"
+ * da OS no IXC.
+ */
+function PassoDosApps({
+  osId,
+  apps,
+  respostas,
+  onResposta,
+  arquivos,
+  onVoltar,
+  onContinuar,
+}: {
+  osId: number;
+  apps: AppParaInstalar[];
+  respostas: Record<string, RespostaDoApp>;
+  onResposta: (codigo: string, r: RespostaDoApp) => void;
+  arquivos: UseQueryResult<ArquivoDaOs[]>;
+  onVoltar: () => void;
+  onContinuar: () => void;
+}) {
+  const [aberto, setAberto] = useState<AppParaInstalar | null>(null);
+  const naOs = arquivos.data ?? [];
+  const fotosDe = (app: AppParaInstalar) => naOs.filter((a) => ehFotoDoApp(a, app.nome));
+  const todos = apps.every((app) => appPronto(respostas[app.codigo], fotosDe(app).length));
+
+  return (
+    <div className="card space-y-4 p-4">
+      <div>
+        <h2 className="text-[15px] font-semibold text-tinta-800">Apps</h2>
+        <p className="mt-0.5 text-[13px] text-tinta-500">
+          Ofereça cada app ao cliente. Instalou: tire a foto do app instalado. Não instalou: diga por quê.
+        </p>
+      </div>
+
+      {arquivos.isError && (
+        <p className="text-[13px] text-rose-600 dark:text-rose-300">
+          Não consegui ler os arquivos da OS: {mensagemErro(arquivos.error)}
+        </p>
+      )}
+
+      <div className="grid grid-cols-1 gap-2">
+        {apps.map((app) => {
+          const r = respostas[app.codigo];
+          const fotos = fotosDe(app).length;
+          const pronto = appPronto(r, fotos);
+          const situacao = !r
+            ? 'Toque para responder'
+            : r.instalado
+              ? fotos > 0
+                ? `Instalado · ${fotos} foto${fotos > 1 ? 's' : ''} na OS`
+                : 'Instalado — falta a foto'
+              : `Não instalado: ${r.motivo.trim() || 'falta o motivo'}`;
+          return (
+            <button
+              key={app.codigo}
+              type="button"
+              onClick={() => setAberto(app)}
+              className={`card card-hover flex items-center gap-3 p-4 text-left ${
+                pronto ? 'border-emerald-300 dark:border-emerald-500/40' : ''
+              }`}
+            >
+              <span
+                className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-lg ${
+                  pronto
+                    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                    : 'bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                }`}
+              >
+                {pronto ? '✓' : '+'}
+              </span>
+              <span className="min-w-0">
+                <span className="block font-display text-[16px] font-semibold text-tinta-900">Instalar {app.nome}</span>
+                <span
+                  className={`block text-[13px] ${
+                    r && !pronto ? 'text-amber-700 dark:text-amber-300' : 'text-tinta-500'
+                  }`}
+                >
+                  {situacao}
+                </span>
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex gap-2">
+        <button type="button" onClick={onVoltar} className="btn btn-sutil">
+          Voltar
+        </button>
+        <button
+          type="button"
+          disabled={!todos}
+          onClick={onContinuar}
+          className="btn btn-primario flex-1 justify-center py-3"
+        >
+          {todos ? 'Continuar' : 'Responda os apps'}
+        </button>
+      </div>
+
+      {aberto && (
+        <JanelaDoApp
+          key={aberto.codigo}
+          osId={osId}
+          app={aberto}
+          resposta={respostas[aberto.codigo] ?? null}
+          fotos={fotosDe(aberto)}
+          onSalvar={(r) => {
+            onResposta(aberto.codigo, r);
+            setAberto(null);
+          }}
+          onFechar={() => setAberto(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * Um app: instalou ou não. A foto vai para a aba "Arquivos" da OS no IXC no
+ * toque — com a descrição "App CAS TV", posta pela API —, e a que já está lá
+ * vale. Instalado pede ao menos uma; não instalado pede o motivo, e a foto é
+ * opcional (a tela do aparelho que não aceita, por exemplo).
+ */
+function JanelaDoApp({
+  osId,
+  app,
+  resposta,
+  fotos,
+  onSalvar,
+  onFechar,
+}: {
+  osId: number;
+  app: AppParaInstalar;
+  resposta: RespostaDoApp | null;
+  /** As fotos deste app que já estão nos arquivos da OS. */
+  fotos: ArquivoDaOs[];
+  onSalvar: (r: RespostaDoApp) => void;
+  onFechar: () => void;
+}) {
+  const qc = useQueryClient();
+  const [instalado, setInstalado] = useState<boolean | null>(resposta?.instalado ?? null);
+  const motivoConhecido = !resposta?.motivo || MOTIVOS_SEM_APP.includes(resposta.motivo);
+  const [escolha, setEscolha] = useState(motivoConhecido ? (resposta?.motivo ?? '') : 'outro');
+  const [outro, setOutro] = useState(motivoConhecido ? '' : (resposta?.motivo ?? ''));
+  const [preparando, setPreparando] = useState(false);
+  const [erroDaFoto, setErroDaFoto] = useState<string | null>(null);
+  const motivo = (escolha === 'outro' ? outro : escolha).trim();
+
+  const anexar = useMutation({
+    mutationFn: async (foto: string) =>
+      (await api.post<ArquivoDaOs>(`/minhas-os/${osId}/apps/${app.codigo}/foto`, { foto })).data,
+    onSuccess: (arquivo) => {
+      qc.setQueryData<ArquivoDaOs[]>(['minhas-os', osId, 'arquivos'], (lista) => [...(lista ?? []), arquivo]);
+      // Relida do IXC: é a lista de lá que a API confere ao finalizar.
+      void qc.invalidateQueries({ queryKey: ['minhas-os', osId, 'arquivos'] });
+    },
+  });
+
+  async function aoEscolher(e: ChangeEvent<HTMLInputElement>) {
+    const arquivo = e.target.files?.[0];
+    // Limpo sempre: sem isso, escolher a mesma foto de novo não dispara nada.
+    e.target.value = '';
+    if (!arquivo) return;
+    anexar.reset();
+    setErroDaFoto(null);
+    setPreparando(true);
+    try {
+      anexar.mutate(await reduzirFoto(arquivo, FOTO_DA_OS));
+    } catch (err) {
+      anexar.reset();
+      setErroDaFoto(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPreparando(false);
+    }
+  }
+
+  const ocupado = preparando || anexar.isPending;
+  const pronto = instalado === true ? fotos.length > 0 : instalado === false ? motivo.length >= 3 : false;
+
+  return (
+    <Janela titulo={`Instalar ${app.nome}`} onFechar={onFechar}>
+      <div className="space-y-4">
+        <div>
+          <p className="rotulo mb-1.5">Você instalou o {app.nome} no cliente?</p>
+          <div className="grid grid-cols-2 gap-2">
+            {[
+              { valor: true, rotulo: 'Instalei' },
+              { valor: false, rotulo: 'Não instalei' },
+            ].map((o) => (
+              <button
+                key={o.rotulo}
+                type="button"
+                onClick={() => setInstalado(o.valor)}
+                disabled={ocupado}
+                className={`rounded-xl border px-3 py-3 text-[14px] font-semibold transition ${
+                  instalado === o.valor
+                    ? o.valor
+                      ? 'border-emerald-400 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200'
+                      : 'border-amber-400 bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-200'
+                    : 'border-tinta-200 text-tinta-700 hover:border-tinta-300'
+                }`}
+              >
+                {o.rotulo}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {instalado === false && (
+          <fieldset className="space-y-2">
+            <legend className="rotulo">Por que não instalou</legend>
+            {[...MOTIVOS_SEM_APP, 'outro'].map((m) => (
+              <label key={m} className="flex items-center gap-2 text-[14px] text-tinta-700">
+                <input type="radio" name={`sem-app-${app.codigo}`} checked={escolha === m} onChange={() => setEscolha(m)} />
+                {m === 'outro' ? 'Outro motivo' : m}
+              </label>
+            ))}
+            {escolha === 'outro' && (
+              <input
+                value={outro}
+                onChange={(e) => setOutro(e.target.value.slice(0, 300))}
+                placeholder="Diga o motivo"
+                className="campo"
+                aria-label="Outro motivo"
+              />
+            )}
+          </fieldset>
+        )}
+
+        {instalado !== null && (
+          <div className="space-y-2">
+            <p className="rotulo">
+              {instalado ? 'Foto do app instalado (obrigatória)' : 'Foto (opcional)'}
+            </p>
+            {fotos.length > 0 && (
+              <ul className="space-y-1 text-[13px] text-tinta-700">
+                {fotos.map((a) => (
+                  <li key={a.id} className="flex gap-1.5">
+                    <span className="text-emerald-600 dark:text-emerald-400">✓</span>
+                    <span className="min-w-0 break-words">{a.descricao} — nos arquivos da OS</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <label
+                className={`btn btn-neutro h-12 justify-center text-base ${ocupado ? 'opacity-50' : 'cursor-pointer'}`}
+              >
+                {fotos.length > 0 ? 'Tirar outra' : 'Tirar foto'}
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  className="hidden"
+                  onChange={(e) => void aoEscolher(e)}
+                  disabled={ocupado}
+                />
+              </label>
+              <label
+                className={`btn btn-neutro h-12 justify-center text-base ${ocupado ? 'opacity-50' : 'cursor-pointer'}`}
+              >
+                Da galeria
+                <input
+                  type="file"
+                  accept="image/*"
+                  className="hidden"
+                  onChange={(e) => void aoEscolher(e)}
+                  disabled={ocupado}
+                />
+              </label>
+            </div>
+            {ocupado && <p className="text-[12px] text-tinta-500">Anexando a foto na OS do IXC…</p>}
+            {(anexar.error || erroDaFoto) && (
+              <p className="text-[12px] text-rose-600 dark:text-rose-300">
+                {anexar.error ? mensagemErro(anexar.error) : erroDaFoto}
+              </p>
+            )}
+          </div>
+        )}
+
+        <div className="flex gap-2">
+          <button
+            type="button"
+            disabled={!pronto || ocupado}
+            onClick={() => instalado !== null && onSalvar({ instalado, motivo: instalado ? '' : motivo })}
+            className="btn btn-primario flex-1 justify-center py-3"
+          >
+            {pronto
+              ? 'Pronto'
+              : instalado === true
+                ? 'Falta a foto'
+                : instalado === false
+                  ? 'Falta o motivo'
+                  : 'Instalou ou não?'}
+          </button>
+          <button type="button" onClick={onFechar} disabled={ocupado} className="btn btn-sutil">
+            Cancelar
+          </button>
+        </div>
+      </div>
+    </Janela>
   );
 }
 
@@ -818,6 +1174,7 @@ function Conferir({
   arquivos,
   assinadaPor,
   semAssinatura,
+  respostas,
   gps,
   onGpsDeNovo,
   enviando,
@@ -833,6 +1190,7 @@ function Conferir({
   arquivos: ArquivoDaOs[] | undefined;
   assinadaPor: string | null;
   semAssinatura: string | null;
+  respostas: Record<string, RespostaDoApp>;
   gps: EstadoDoGps;
   onGpsDeNovo: () => void;
   enviando: boolean;
@@ -857,6 +1215,25 @@ function Conferir({
         <p className="whitespace-pre-line rounded-lg bg-realce px-3 py-2 text-[13px] text-tinta-700">
           {relato}
         </p>
+      </section>
+
+      <section className="card p-4">
+        <h2 className="eyebrow mb-1">Apps</h2>
+        <ul className="space-y-0.5 text-[13px] text-tinta-700">
+          {para.apps.map((app) => {
+            const r = respostas[app.codigo];
+            return (
+              <li key={app.codigo}>
+                <strong>{app.nome}:</strong>{' '}
+                {!r
+                  ? 'sem resposta'
+                  : r.instalado
+                    ? 'instalado — a foto está nos arquivos da OS'
+                    : `não instalado — ${r.motivo.trim()}`}
+              </li>
+            );
+          })}
+        </ul>
       </section>
 
       <section className="card p-4">

@@ -8,7 +8,13 @@
  * recusa vira erro na tela ou aviso na lista é quem chamou.
  */
 
-import type { AssuntoDoIxc, ComodatoDoContrato } from './os-ixc';
+import {
+  APPS_DA_FINALIZACAO,
+  type AppNaFinalizacao,
+  type AssuntoDoIxc,
+  type CodigoDoApp,
+  type ComodatoDoContrato,
+} from './os-ixc';
 
 /** A peça como `TransferenciasService.acharPeca` a devolve — só o que se confere. */
 export interface PecaLida {
@@ -247,6 +253,8 @@ export interface PedidoDeFinalizar {
   assinadaPor: string | null;
   /** Por que o cliente não assinou, quando o assunto deixa. */
   semAssinatura: string | null;
+  /** O passo "Apps": cada app, instalado ou com o motivo de não. */
+  apps: AppNaFinalizacao[];
 }
 
 /**
@@ -283,6 +291,30 @@ function inicioNaTela(d: Date): string {
 }
 
 /**
+ * O passo "Apps" está completo? Cada app da lista respondido: instalado, com a
+ * foto dele na OS; ou não instalado, com o motivo (a foto, aí, é opcional).
+ */
+export function motivoDosApps(
+  apps: AppNaFinalizacao[],
+  fotosDosApps: ReadonlySet<CodigoDoApp>,
+): string | null {
+  for (const { codigo, nome } of APPS_DA_FINALIZACAO) {
+    const resposta = apps.find((a) => a.app === codigo);
+    if (!resposta) return `Diga se instalou o app ${nome}, no passo dos apps.`;
+    if (resposta.instalado && !fotosDosApps.has(codigo)) {
+      return (
+        `Falta a foto do app ${nome} instalado nos arquivos da OS no IXC. ` +
+        'Tire no passo dos apps.'
+      );
+    }
+    if (!resposta.instalado && (resposta.motivo ?? '').trim().length < 3) {
+      return `Diga por que o app ${nome} não foi instalado, no passo dos apps.`;
+    }
+  }
+  return null;
+}
+
+/**
  * Pode finalizar a OS com o que o técnico mandou? Antes de qualquer escrita:
  *
  *  - **a OS ainda está aberta?** A finalizada no IXC não se finaliza de novo;
@@ -292,6 +324,8 @@ function inicioNaTela(d: Date): string {
  *    fechamento — o técnico que esqueceu de anotar fica sabendo agora, e não
  *    pela recusa do IXC depois que ele foi embora. As fotos contam o que está
  *    na aba "Arquivos" da OS no IXC, que é para onde vão no toque de anexar;
+ *  - **os apps estão respondidos?** Cada um da lista (`APPS_DA_FINALIZACAO`):
+ *    instalado, com a foto dele nos arquivos da OS; ou não, com o motivo;
  *  - **a assinatura do cliente está lá?** Quando o assunto a exige, ou quando
  *    o técnico diz que o cliente assinou. Sem ela, só com o motivo, e só no
  *    assunto que não a exige;
@@ -307,8 +341,10 @@ export function motivoParaNaoFinalizar(dados: {
   aparelhos: number;
   /** Produtos gastos na OS, contados do mesmo jeito. */
   produtos: number;
-  /** As fotos na aba "Arquivos" da OS, no IXC — tudo lá menos a assinatura. */
+  /** As fotos na aba "Arquivos" da OS, no IXC — tudo lá menos a assinatura, a APR e as dos apps. */
   fotos: number;
+  /** Os apps que têm foto na aba "Arquivos" da OS (ver `appDaFoto`). */
+  fotosDosApps: ReadonlySet<CodigoDoApp>;
   /** A assinatura do cliente está na aba "Arquivos" da OS (ver `ehAssinatura`). */
   assinaturaNaOs: boolean;
   /** A abertura da OS, "AAAA-MM-DD HH:MM:SS" no fuso daqui. */
@@ -339,6 +375,9 @@ export function motivoParaNaoFinalizar(dados: {
       `${dados.fotos === 0 ? 'nenhuma' : dados.fotos} no IXC. Anexe no passo das fotos.`
     );
   }
+
+  const dosApps = motivoDosApps(pedido.apps, dados.fotosDosApps);
+  if (dosApps) return dosApps;
 
   if (pedido.assinadaPor && pedido.semAssinatura) {
     return 'Ou o cliente assinou, ou não assinou. Confira o passo da assinatura.';

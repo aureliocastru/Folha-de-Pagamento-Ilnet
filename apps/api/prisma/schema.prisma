@@ -3556,6 +3556,11 @@ model FinalizacaoDeOs {
   assinadaPor   String? @map("assinada_por")
   /// Por que o cliente não assinou — só no assunto que não exige assinatura.
   semAssinatura String? @map("sem_assinatura")
+  /// O passo "Apps": `[{ app: "CAS_TV", instalado: true, motivo: null }, …]`,
+  /// um por app da lista (`APPS_DA_FINALIZACAO`). A foto de cada um não fica
+  /// aqui: foi para os arquivos da OS no IXC ("App CAS TV"). Nulo nas
+  /// finalizações de antes do passo.
+  apps          Json?
 
   inicio       DateTime
   fim          DateTime

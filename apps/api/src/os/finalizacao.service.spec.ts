@@ -66,6 +66,11 @@ const PEDIDO = {
   relato: 'Troquei a ONU queimada, sinal -19 dBm.',
   inicio: new Date(Date.now() - 60 * 60_000).toISOString(),
   gps: { latitude: -12.9714, longitude: -38.5014, precisao: 8, em: new Date().toISOString() },
+  // Nenhum instalado: o motivo basta, e não há foto a conferir.
+  apps: [
+    { app: 'CAS_TV', instalado: false, motivo: 'O cliente já tinha' },
+    { app: 'SAC', instalado: false, motivo: 'O cliente não quis' },
+  ],
 };
 
 const login = { id: 'u1', nome: 'cleyson' };
@@ -239,7 +244,11 @@ describe('FinalizacaoService.finalizar', () => {
       id_resposta: '',
       id_su_diagnostico: '',
       gera_comissao: 'S',
-      mensagem: 'Troquei a ONU queimada, sinal -19 dBm.\n\n— Finalizada pelo celular por Cleyson.',
+      mensagem:
+        'Troquei a ONU queimada, sinal -19 dBm.\n\n' +
+        'App CAS TV: não instalado — O cliente já tinha.\n' +
+        'App SAC: não instalado — O cliente não quis.\n' +
+        '— Finalizada pelo celular por Cleyson.',
       latitude: '-12.9714000',
     });
     expect(r.finalizacao).toMatchObject({ situacao: 'GRAVADO', resposta: null, diagnostico: null, aviso: null, tentativas: 1 });
@@ -447,6 +456,8 @@ describe('a assinatura do cliente', () => {
     expect(r.finalizacao).toMatchObject({ situacao: 'GRAVADO', assinadaPor: 'Maria da Silva', semAssinatura: null });
     expect(t.ixc.action.mock.calls[0][1].mensagem).toBe(
       'Troquei a ONU queimada, sinal -19 dBm.\n\n' +
+        'App CAS TV: não instalado — O cliente já tinha.\n' +
+        'App SAC: não instalado — O cliente não quis.\n' +
         'Assinada por Maria da Silva — a assinatura está nos arquivos da OS.\n' +
         '— Finalizada pelo celular por Cleyson.',
     );
@@ -525,5 +536,89 @@ describe('a análise de risco da OS', () => {
     const t = montar({ assunto: { ...ASSUNTO, fotosExigidas: 1 } });
     t.arquivosNoIxc.push({ id: 4401, osId: OS.id, descricao: 'Análise de Risco (APR) nº 31', classificacao: 'P' });
     await expect(t.service.finalizar(login, OS.id, PEDIDO)).rejects.toThrow(/exige 1 foto.*tem nenhuma/);
+  });
+});
+
+/* Pedido de 04/12/2026: o passo "Apps", com o CAS TV e o SAC. */
+describe('o passo dos apps', () => {
+  const instalouCasTv = [
+    { app: 'CAS_TV', instalado: true },
+    { app: 'SAC', instalado: false, motivo: 'O celular do cliente não tem espaço' },
+  ];
+
+  it('a foto do app vai aos arquivos da OS com a descrição do app, como foto', async () => {
+    const t = montar();
+    const r = await t.service.anexarFotoDoApp(login, OS.id, 'CAS_TV', FOTO);
+    const [, , , campos] = t.ixc.upload.mock.calls[0];
+    expect(campos).toEqual({ id_oss_chamado: '3788', descricao: 'App CAS TV', classificacao_arquivo: 'P' });
+    expect(r.descricao).toBe('App CAS TV');
+
+    await expect(t.service.anexarFotoDoApp(login, OS.id, 'NETFLIX', FOTO)).rejects.toThrow(/App desconhecido/);
+    expect(t.ixc.upload).toHaveBeenCalledTimes(1);
+  });
+
+  it('sem dizer dos apps, a OS não fecha', async () => {
+    const t = montar();
+    await expect(t.service.finalizar(login, OS.id, { ...PEDIDO, apps: undefined })).rejects.toThrow(
+      /Diga se instalou o app CAS TV/,
+    );
+    expect(t.finalizacoes).toHaveLength(0);
+  });
+
+  it('instalado só fecha com a foto do app nos arquivos da OS, e tudo vai na mensagem', async () => {
+    const t = montar();
+    await expect(t.service.finalizar(login, OS.id, { ...PEDIDO, apps: instalouCasTv })).rejects.toThrow(
+      /Falta a foto do app CAS TV instalado/,
+    );
+    expect(t.finalizacoes).toHaveLength(0);
+
+    await t.service.anexarFotoDoApp(login, OS.id, 'CAS_TV', FOTO);
+    const r = await t.service.finalizar(login, OS.id, { ...PEDIDO, apps: instalouCasTv });
+
+    expect(r.finalizacao).toMatchObject({
+      situacao: 'GRAVADO',
+      apps: [
+        { app: 'CAS_TV', instalado: true, motivo: null },
+        { app: 'SAC', instalado: false, motivo: 'O celular do cliente não tem espaço' },
+      ],
+    });
+    expect(t.ixc.action.mock.calls[0][1].mensagem).toContain(
+      'App CAS TV: instalado — a foto está nos arquivos da OS.\n' +
+        'App SAC: não instalado — O celular do cliente não tem espaço.\n',
+    );
+  });
+
+  it('não instalado pede o motivo; a foto, aí, é opcional', async () => {
+    const t = montar();
+    await expect(
+      t.service.finalizar(login, OS.id, {
+        ...PEDIDO,
+        apps: [
+          { app: 'CAS_TV', instalado: false, motivo: '  ' },
+          { app: 'SAC', instalado: false, motivo: 'Já tinha' },
+        ],
+      }),
+    ).rejects.toThrow(/por que o app CAS TV não foi instalado/);
+
+    await t.service.anexarFotoDoApp(login, OS.id, 'SAC', FOTO);
+    const r = await t.service.finalizar(login, OS.id, PEDIDO);
+    expect(r.finalizacao.situacao).toBe('GRAVADO');
+  });
+
+  it('a foto do app não conta como foto do serviço', async () => {
+    const t = montar({ assunto: { ...ASSUNTO, fotosExigidas: 1 } });
+    await t.service.anexarFotoDoApp(login, OS.id, 'CAS_TV', FOTO);
+    await expect(t.service.finalizar(login, OS.id, { ...PEDIDO, apps: instalouCasTv })).rejects.toThrow(
+      /exige 1 foto.*tem nenhuma/,
+    );
+  });
+
+  it('o passo a passo recebe a lista dos apps, na ordem dos botões', async () => {
+    const t = montar();
+    const para = await t.service.paraFinalizar(login, OS.id);
+    expect(para.apps).toEqual([
+      { codigo: 'CAS_TV', nome: 'CAS TV' },
+      { codigo: 'SAC', nome: 'SAC' },
+    ]);
   });
 });

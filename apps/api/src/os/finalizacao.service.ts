@@ -7,17 +7,24 @@ import { PrismaService } from '../prisma/prisma.service';
 import { osPedeApr, travaDaApr } from './apr-da-os';
 import { OsDoIxcService } from './os-do-ixc.service';
 import {
+  APPS_DA_FINALIZACAO,
+  appDaFoto,
   CAMPO_DO_ARQUIVO_DA_OS,
   CLASSIFICACAO_DO_ARQUIVO,
   DESCRICAO_DA_ASSINATURA,
+  descricaoDaFotoDoApp,
   ehAprDaOs,
   ehAssinatura,
+  ehCodigoDeApp,
+  lerAppsDaFinalizacao,
   mensagemDoFechamento,
   montarArquivoNaOs,
   montarFechamento,
   STATUS_DA_OS,
+  type AppNaFinalizacao,
   type ArquivoDaOs,
   type AssuntoDoIxc,
+  type CodigoDoApp,
   type OsDoIxc,
 } from './os-ixc';
 import {
@@ -46,6 +53,8 @@ export interface ParaFinalizar {
     /** Sem ela a OS não fecha; no assunto que não a exige, o técnico diz por que não houve. */
     assinaturaObrigatoria: boolean;
   };
+  /** Os apps do passo "Apps", na ordem dos botões. */
+  apps: Array<{ codigo: CodigoDoApp; nome: string }>;
   /** Por que esta OS não se finaliza pelo celular — mostrado antes de preencher. */
   recusa: string | null;
   /** A finalização já começada (pendente ou recusada), para preencher de novo. */
@@ -62,6 +71,8 @@ export interface PedidoDeFinalizacao {
   assinadaPor?: string;
   /** Por que o cliente não assinou. */
   semAssinatura?: string;
+  /** O passo "Apps": cada app, instalado ou com o motivo de não. */
+  apps?: Array<{ app: string; instalado: boolean; motivo?: string }>;
 }
 
 /** A assinatura do cliente, para a aba "Arquivos" da OS no IXC. */
@@ -158,6 +169,7 @@ export class FinalizacaoService {
         fotosExigidas: assunto.fotosExigidas,
         assinaturaObrigatoria: assunto.assinaturaObrigatoria,
       },
+      apps: APPS_DA_FINALIZACAO.map((a) => ({ codigo: a.codigo, nome: a.nome })),
       recusa:
         os.status === 'F'
           ? 'A OS já está finalizada no IXC.'
@@ -181,6 +193,17 @@ export class FinalizacaoService {
   async anexarFoto(login: Login, osId: number, pedido: PedidoDeFoto): Promise<ArquivoDaOs> {
     const descricao = (pedido.descricao?.trim() || 'Foto do serviço').slice(0, 100);
     return this.anexar(login, osId, pedido.foto, descricao, CLASSIFICACAO_DO_ARQUIVO.FOTO);
+  }
+
+  /**
+   * Anexa a foto de um app (o CAS TV instalado no celular do cliente, por
+   * exemplo) na aba "Arquivos" da OS, com a descrição posta aqui — "App CAS
+   * TV" —, que é como a finalização a reconhece (`appDaFoto`). Não conta como
+   * foto do serviço.
+   */
+  async anexarFotoDoApp(login: Login, osId: number, app: string, foto: string): Promise<ArquivoDaOs> {
+    if (!ehCodigoDeApp(app)) throw new BadRequestException('App desconhecido.');
+    return this.anexar(login, osId, foto, descricaoDaFotoDoApp(app), CLASSIFICACAO_DO_ARQUIVO.FOTO);
   }
 
   /**
@@ -275,11 +298,15 @@ export class FinalizacaoService {
     const inicioDito = pedido.inicio ? new Date(pedido.inicio) : null;
     const assinadaPor = pedido.assinadaPor?.trim().slice(0, 100) || null;
     const semAssinatura = pedido.semAssinatura?.trim().slice(0, 300) || null;
-    const contagem = await this.contarExigidos(os, assunto, existente?.itens ?? [], !!assinadaPor);
+    const apps = appsDoPedido(pedido.apps);
+    const contagem = await this.contarExigidos(os, assunto, existente?.itens ?? [], {
+      disseQueAssinou: !!assinadaPor,
+      instalouApp: apps.some((a) => a.instalado),
+    });
     const motivo = motivoParaNaoFinalizar({
       status: os.status,
       assunto,
-      pedido: { relato: pedido.relato, inicio: inicioDito, assinadaPor, semAssinatura },
+      pedido: { relato: pedido.relato, inicio: inicioDito, assinadaPor, semAssinatura, apps },
       ...contagem,
       abertura: os.abertura,
       agora,
@@ -304,6 +331,7 @@ export class FinalizacaoService {
       // Com a assinatura nos arquivos da OS, o motivo de não ter havido não vale.
       assinadaPor,
       semAssinatura: assinadaPor ? null : semAssinatura,
+      apps: apps as unknown as Prisma.InputJsonValue,
       inicio,
       fim: agora,
       geraComissao: assunto.geraComissao,
@@ -491,6 +519,7 @@ export class FinalizacaoService {
           finalizacao.relato,
           tecnico ? nomeDoTecnico({ tecnico }) : finalizacao.registradoPor,
           { assinadaPor: finalizacao.assinadaPor, semAssinatura: finalizacao.semAssinatura },
+          lerAppsDaFinalizacao(finalizacao.apps),
         ),
         geraComissao: finalizacao.geraComissao,
         gps:
@@ -556,19 +585,27 @@ export class FinalizacaoService {
 
   /**
    * O que a OS tem do que o assunto exige: no IXC, e anotado para ir antes do
-   * fechamento. As fotos e a assinatura, só no IXC — elas vão para lá no toque
-   * de anexar. Só lê o IXC quando o assunto exige alguma coisa (ou quando o
-   * técnico diz que o cliente assinou, para conferir).
+   * fechamento. As fotos, a assinatura e as fotos dos apps, só no IXC — elas
+   * vão para lá no toque de anexar. Só lê o IXC quando o assunto exige alguma
+   * coisa (ou quando o técnico diz que o cliente assinou, ou que instalou um
+   * app, para conferir).
    */
   private async contarExigidos(
     os: OsDoIxc,
     assunto: AssuntoDoIxc,
     itens: Array<{ tipo: string; situacao: SituacaoItemDeOs }>,
-    disseQueAssinou: boolean,
-  ): Promise<{ aparelhos: number; produtos: number; fotos: number; assinaturaNaOs: boolean }> {
+    disse: { disseQueAssinou: boolean; instalouApp: boolean },
+  ): Promise<{
+    aparelhos: number;
+    produtos: number;
+    fotos: number;
+    fotosDosApps: Set<CodigoDoApp>;
+    assinaturaNaOs: boolean;
+  }> {
     const aindaVao = (tipo: string) =>
       itens.filter((i) => i.tipo === tipo && PODE_IR.includes(i.situacao)).length;
-    const lerArquivos = assunto.fotosExigidas > 0 || assunto.assinaturaObrigatoria || disseQueAssinou;
+    const lerArquivos =
+      assunto.fotosExigidas > 0 || assunto.assinaturaObrigatoria || disse.disseQueAssinou || disse.instalouApp;
     const [aparelhos, produtos, arquivos] = await Promise.all([
       assunto.aparelhosExigidos > 0 ? this.doIxc.comodatosDaOs(os.id).then((l) => l.length) : 0,
       assunto.produtosExigidos > 0 ? this.doIxc.materiaisDaOs(os.id).then((l) => l.length) : 0,
@@ -577,8 +614,9 @@ export class FinalizacaoService {
     return {
       aparelhos: aparelhos + aindaVao('INSTALADO'),
       produtos: produtos + aindaVao('MATERIAL'),
-      // O PDF da APR também está nos arquivos, e não é foto do serviço.
-      fotos: arquivos.filter((a) => !ehAssinatura(a) && !ehAprDaOs(a)).length,
+      // O PDF da APR e as fotos dos apps também estão nos arquivos, e não são foto do serviço.
+      fotos: arquivos.filter((a) => !ehAssinatura(a) && !ehAprDaOs(a) && !appDaFoto(a)).length,
+      fotosDosApps: new Set(arquivos.map(appDaFoto).filter((a): a is CodigoDoApp => a !== null)),
       assinaturaNaOs: arquivos.some(ehAssinatura),
     };
   }
@@ -604,6 +642,24 @@ export class FinalizacaoService {
       await this.prisma.finalizacaoDeOs.findUniqueOrThrow({ where: { id }, include: COM_TECNICO }),
     );
   }
+}
+
+/**
+ * Os apps como o celular mandou, limpos: só os conhecidos, um de cada, e o
+ * motivo só no que não foi instalado. O que falta, a regra (`motivoDosApps`)
+ * cobra com o nome do app.
+ */
+function appsDoPedido(pedido: PedidoDeFinalizacao['apps']): AppNaFinalizacao[] {
+  const apps: AppNaFinalizacao[] = [];
+  for (const a of pedido ?? []) {
+    if (!ehCodigoDeApp(a.app) || apps.some((x) => x.app === a.app)) continue;
+    apps.push({
+      app: a.app,
+      instalado: a.instalado === true,
+      motivo: a.instalado === true ? null : a.motivo?.trim().slice(0, 300) || null,
+    });
+  }
+  return apps;
 }
 
 /** A finalização que já foi (ou está indo) não se refaz pelo celular. */

@@ -16,6 +16,7 @@ import type { Request } from 'express';
 import { Roles } from '../auth/roles.decorator';
 import {
   AnexarAssinaturaDto,
+  AnexarFotoDoAppDto,
   AnexarFotoDto,
   AnotarItemDto,
   AnotarRetiradasDto,
@@ -233,6 +234,18 @@ export class MinhasOsController {
     @Body() dto: AnexarFotoDto,
   ) {
     return this.finalizacao.anexarFoto(logado(req), osId, dto);
+  }
+
+  /** Anexa a foto de um app do passo "Apps" (CAS_TV, SAC) na aba "Arquivos" da OS no IXC. */
+  @Post(':osId/apps/:app/foto')
+  @HttpCode(201)
+  anexarFotoDoApp(
+    @Req() req: Request,
+    @Param('osId', ParseIntPipe) osId: number,
+    @Param('app') app: string,
+    @Body() dto: AnexarFotoDoAppDto,
+  ) {
+    return this.finalizacao.anexarFotoDoApp(logado(req), osId, app, dto.foto);
   }
 
   /** Anexa a assinatura do cliente direto na aba "Arquivos" da OS no IXC. */

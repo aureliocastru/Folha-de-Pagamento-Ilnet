@@ -17,6 +17,7 @@ import {
   MinLength,
   ValidateNested,
 } from 'class-validator';
+import { CODIGOS_DOS_APPS } from '../os-ixc';
 
 const texto = ({ value }: { value: unknown }) =>
   typeof value === 'string' ? value.trim() : value;
@@ -108,6 +109,19 @@ export class GpsDto {
   em!: string;
 }
 
+/** Um app do passo "Apps": instalou, ou por que não. */
+export class AppDaFinalizacaoDto {
+  @IsIn(CODIGOS_DOS_APPS)
+  app!: string;
+
+  @IsBoolean()
+  instalado!: boolean;
+
+  /** Por que não instalou. A regra (`motivoDosApps`) cobra quando falta. */
+  @IsOptional() @Transform(texto) @IsString() @MaxLength(300)
+  motivo?: string;
+}
+
 /** O passo a passo de finalizar. O que cada assunto exige está em `FinalizacaoService.finalizar`. */
 export class FinalizarDto {
   /** O relatório do técnico: o que foi feito. */
@@ -129,6 +143,17 @@ export class FinalizarDto {
   /** Por que o cliente não assinou — só vale no assunto que não exige assinatura. */
   @IsOptional() @Transform(texto) @IsString() @MinLength(3) @MaxLength(300)
   semAssinatura?: string;
+
+  /** O passo "Apps". Opcional aqui para a regra dizer, com o nome, qual app falta. */
+  @IsOptional() @IsArray() @ArrayMaxSize(10) @ValidateNested({ each: true }) @Type(() => AppDaFinalizacaoDto)
+  apps?: AppDaFinalizacaoDto[];
+}
+
+/** A foto de um app do passo "Apps", direto para a aba "Arquivos" da OS no IXC. */
+export class AnexarFotoDoAppDto {
+  /** Data URL, já reduzida no celular. A descrição ("App CAS TV") é posta pela API. */
+  @IsString() @MinLength(1)
+  foto!: string;
 }
 
 /** A assinatura do cliente, direto para a aba "Arquivos" da OS no IXC. */

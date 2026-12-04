@@ -23,6 +23,7 @@
 
 import { numeroDoIxc } from '../almoxarifado/estoque.mapper';
 import {
+  appDaFoto,
   coordenada,
   ehAprDaOs,
   ehAssinatura,
@@ -231,10 +232,11 @@ export interface DadosParaSinais {
 
 /**
  * As fotos da OS: tudo na aba "Arquivos", menos a assinatura, o PDF que o IXC
- * gera ao finalizar (O) e o PDF da APR que vai daqui.
+ * gera ao finalizar (O), o PDF da APR que vai daqui e as fotos dos apps (o
+ * CAS TV no celular do cliente não é foto do serviço).
  */
 export function fotosDaOs(arquivos: ArquivoDaOs[]): ArquivoDaOs[] {
-  return arquivos.filter((a) => !ehAssinatura(a) && !ehAprDaOs(a) && a.classificacao !== 'O');
+  return arquivos.filter((a) => !ehAssinatura(a) && !ehAprDaOs(a) && !appDaFoto(a) && a.classificacao !== 'O');
 }
 
 /**

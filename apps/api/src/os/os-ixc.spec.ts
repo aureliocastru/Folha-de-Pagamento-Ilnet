@@ -7,6 +7,9 @@ import {
   lerComodato,
   lerOs,
   mensagemDoFechamento,
+  appDaFoto,
+  descricaoDaFotoDoApp,
+  lerAppsDaFinalizacao,
   montarBaixaDeComodato,
   montarComodatoNaOs,
   montarFechamento,
@@ -562,5 +565,46 @@ describe('montarFechamento', () => {
       /antes do início/,
     );
     expect(() => montarFechamento({ ...fechamento, tecnicoIxcId: 0 })).toThrow(/técnico/);
+  });
+});
+
+describe('os apps da finalização', () => {
+  it('a foto do app se reconhece pela descrição, e só a do app', () => {
+    expect(appDaFoto({ descricao: 'App CAS TV' })).toBe('CAS_TV');
+    expect(appDaFoto({ descricao: ' app sac — tela inicial ' })).toBe('SAC');
+    expect(appDaFoto({ descricao: 'App SACOLA' })).toBeNull();
+    expect(appDaFoto({ descricao: 'Sinal na ONU' })).toBeNull();
+    expect(descricaoDaFotoDoApp('SAC')).toBe('App SAC');
+  });
+
+  it('o JSON guardado é relido com cuidado: só app conhecido, um de cada, motivo só no não instalado', () => {
+    expect(
+      lerAppsDaFinalizacao([
+        { app: 'CAS_TV', instalado: true, motivo: 'sobrou' },
+        { app: 'CAS_TV', instalado: false, motivo: 'repetido' },
+        { app: 'NETFLIX', instalado: true },
+        { app: 'SAC', instalado: false, motivo: ' Não quis ' },
+        { app: 'SAC', instalado: 'sim' },
+      ]),
+    ).toEqual([
+      { app: 'CAS_TV', instalado: true, motivo: null },
+      { app: 'SAC', instalado: false, motivo: 'Não quis' },
+    ]);
+    expect(lerAppsDaFinalizacao(null)).toEqual([]);
+  });
+
+  it('a mensagem do fechamento diz de cada app, antes da assinatura', () => {
+    expect(
+      mensagemDoFechamento('Troquei a ONU.', 'Cleyson', { assinadaPor: 'Maria', semAssinatura: null }, [
+        { app: 'CAS_TV', instalado: true, motivo: null },
+        { app: 'SAC', instalado: false, motivo: 'O cliente não quis.' },
+      ]),
+    ).toBe(
+      'Troquei a ONU.\n\n' +
+        'App CAS TV: instalado — a foto está nos arquivos da OS.\n' +
+        'App SAC: não instalado — O cliente não quis.\n' +
+        'Assinada por Maria — a assinatura está nos arquivos da OS.\n' +
+        '— Finalizada pelo celular por Cleyson.',
+    );
   });
 });

@@ -1,4 +1,4 @@
-import type { AssuntoDoIxc } from './os-ixc';
+import type { AppNaFinalizacao, AssuntoDoIxc, CodigoDoApp } from './os-ixc';
 import {
   motivoDoAssunto,
   motivoDosItensTravados,
@@ -250,10 +250,15 @@ describe('motivoParaNaoFinalizar', () => {
       inicio: new Date('2026-10-22T11:30:00Z') as Date | null,
       assinadaPor: null as string | null,
       semAssinatura: null as string | null,
+      apps: [
+        { app: 'CAS_TV', instalado: true, motivo: null },
+        { app: 'SAC', instalado: false, motivo: 'O cliente não quis' },
+      ] as AppNaFinalizacao[],
     },
     aparelhos: 0,
     produtos: 0,
     fotos: 0,
+    fotosDosApps: new Set<CodigoDoApp>(['CAS_TV']),
     assinaturaNaOs: false,
     abertura: '2026-10-22 07:00:00',
     agora,
@@ -311,6 +316,36 @@ describe('motivoParaNaoFinalizar', () => {
         assinaturaNaOs: true,
       }),
     ).toMatch(/Ou o cliente assinou, ou não assinou/);
+  });
+
+  it('cada app é respondido: instalado com a foto na OS, ou não instalado com o motivo', () => {
+    const comApps = (apps: AppNaFinalizacao[], fotos: CodigoDoApp[] = []) =>
+      motivoParaNaoFinalizar({ ...base, pedido: { ...base.pedido, apps }, fotosDosApps: new Set(fotos) });
+
+    expect(comApps([])).toMatch(/Diga se instalou o app CAS TV/);
+    expect(comApps([{ app: 'CAS_TV', instalado: true, motivo: null }], ['CAS_TV'])).toMatch(
+      /Diga se instalou o app SAC/,
+    );
+    // Instalou: a foto tem de estar nos arquivos da OS.
+    expect(
+      comApps([
+        { app: 'CAS_TV', instalado: true, motivo: null },
+        { app: 'SAC', instalado: true, motivo: null },
+      ], ['CAS_TV']),
+    ).toMatch(/Falta a foto do app SAC instalado/);
+    // Não instalou: o motivo, e a foto é opcional.
+    expect(
+      comApps([
+        { app: 'CAS_TV', instalado: false, motivo: ' ' },
+        { app: 'SAC', instalado: false, motivo: 'Já tinha' },
+      ]),
+    ).toMatch(/por que o app CAS TV não foi instalado/);
+    expect(
+      comApps([
+        { app: 'CAS_TV', instalado: false, motivo: 'Celular do cliente sem espaço' },
+        { app: 'SAC', instalado: true, motivo: null },
+      ], ['SAC', 'CAS_TV']),
+    ).toBeNull();
   });
 
   it('o aparelho e o produto que o assunto exige contam o que está no IXC e o que vai antes', () => {

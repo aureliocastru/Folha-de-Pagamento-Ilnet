@@ -11,6 +11,7 @@ import {
   TIPO_TOM,
   identificacaoDaPeca,
   quantidadeComUnidade,
+  resumoDoApp,
   type FinalizacaoDeOs,
   type ItemDeOs,
   type RegistroDeOs,
@@ -282,6 +283,7 @@ function LinhaDaFinalizacao({
               : f.semAssinatura
                 ? `sem assinatura (${f.semAssinatura})`
                 : null,
+            ...f.apps.map(resumoDoApp),
           ]
             .filter(Boolean)
             .join(' · ')}

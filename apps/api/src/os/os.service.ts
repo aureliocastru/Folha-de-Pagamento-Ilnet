@@ -33,6 +33,7 @@ import {
 } from './apr-da-os';
 import { OsDoIxcService, type AparelhoNoAlmox } from './os-do-ixc.service';
 import {
+  lerAppsDaFinalizacao,
   montarBaixaDeComodato,
   montarComodatoNaOs,
   montarMaterialNaOs,
@@ -40,6 +41,7 @@ import {
   osRecusaMaterial,
   STATUS_DA_OS,
   tipoDoAssunto,
+  type AppNaFinalizacao,
   type ComodatoDoContrato,
   type OsDoIxc,
   type OsParaEscrever,
@@ -139,6 +141,8 @@ export interface FinalizacaoNaTela {
   relato: string;
   assinadaPor: string | null;
   semAssinatura: string | null;
+  /** O passo "Apps": cada app, instalado ou com o motivo de não. Vazio antes do passo existir. */
+  apps: AppNaFinalizacao[];
   inicio: string;
   fim: string;
   geraComissao: boolean;
@@ -1570,6 +1574,7 @@ export function finalizacaoNaTela(f: FinalizacaoComTecnico): FinalizacaoNaTela {
     relato: f.relato,
     assinadaPor: f.assinadaPor,
     semAssinatura: f.semAssinatura,
+    apps: lerAppsDaFinalizacao(f.apps),
     inicio: f.inicio.toISOString(),
     fim: f.fim.toISOString(),
     geraComissao: f.geraComissao,

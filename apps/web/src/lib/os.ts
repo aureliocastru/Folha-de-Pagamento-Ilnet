@@ -107,6 +107,8 @@ export interface FinalizacaoDeOs {
   assinadaPor: string | null;
   /** Por que o cliente não assinou. */
   semAssinatura: string | null;
+  /** O passo "Apps": cada app, instalado ou com o motivo de não. */
+  apps: AppDaFinalizacao[];
   inicio: string;
   fim: string;
   geraComissao: boolean;
@@ -146,6 +148,40 @@ export function ehAprDaOs(a: ArquivoDaOs): boolean {
   return a.descricao.trim().toLowerCase().startsWith('análise de risco (apr)');
 }
 
+/** Um app do passo "Apps" da finalização (o CAS TV, o SAC), como a API o lista. */
+export interface AppParaInstalar {
+  codigo: string;
+  nome: string;
+}
+
+/** O que o técnico disse de um app: instalou, ou por que não. */
+export interface AppDaFinalizacao {
+  app: string;
+  instalado: boolean;
+  motivo: string | null;
+}
+
+/**
+ * A foto é deste app? Pela descrição que a API dá ("App CAS TV") — a mesma
+ * regra de `appDaFoto` na API: depois do nome, só o fim ou um separador.
+ */
+export function ehFotoDoApp(a: ArquivoDaOs, nome: string): boolean {
+  const descricao = a.descricao.trim().toLowerCase();
+  const prefixo = `app ${nome}`.toLowerCase();
+  return descricao === prefixo || (descricao.startsWith(prefixo) && /^[s—–:-]/.test(descricao.slice(prefixo.length)));
+}
+
+/** "CAS TV: instalado", "SAC: não (o cliente não quis)" — o resumo de um app numa linha. O nome sai do código. */
+export function resumoDoApp(a: AppDaFinalizacao): string {
+  const nome = a.app.replace(/_/g, ' ');
+  return a.instalado ? `${nome} instalado` : `${nome} não (${a.motivo ?? 'sem motivo'})`;
+}
+
+/** A foto é de algum dos apps? Não conta como foto do serviço. */
+export function ehFotoDeApp(a: ArquivoDaOs, apps: AppParaInstalar[]): boolean {
+  return apps.some((app) => ehFotoDoApp(a, app.nome));
+}
+
 /** Quem assinou, pela descrição "Assinatura do Cliente — Fulano". Null na do IXC, que não diz. */
 export function quemAssinou(a: ArquivoDaOs): string | null {
   const nome = a.descricao.split(' — ').slice(1).join(' — ').trim();
@@ -163,6 +199,8 @@ export interface ParaFinalizar {
     /** Sem ela a OS não fecha; no assunto que não a exige, o técnico diz por que não houve. */
     assinaturaObrigatoria: boolean;
   };
+  /** Os apps do passo "Apps", na ordem dos botões. */
+  apps: AppParaInstalar[];
   /** Por que esta OS não se finaliza pelo celular. */
   recusa: string | null;
   finalizacao: FinalizacaoDeOs | null;
