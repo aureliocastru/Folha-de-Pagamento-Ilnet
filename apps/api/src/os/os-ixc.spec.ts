@@ -602,7 +602,7 @@ describe('os apps da finalização', () => {
     ).toBe(
       'Troquei a ONU.\n\n' +
         'App CAS TV: instalado — a foto está nos arquivos da OS.\n' +
-        'App SAC: não instalado — O cliente já tinha.\n' +
+        'App SAC: não instalado — O cliente já tinha; a foto está nos arquivos da OS.\n' +
         'Assinada por Maria — a assinatura está nos arquivos da OS.\n' +
         '— Finalizada pelo celular por Cleyson.',
     );

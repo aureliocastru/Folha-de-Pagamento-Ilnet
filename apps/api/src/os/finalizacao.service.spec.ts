@@ -68,7 +68,7 @@ const PEDIDO = {
   gps: { latitude: -12.9714, longitude: -38.5014, precisao: 8, em: new Date().toISOString() },
   // Nenhum instalado: o motivo basta, e não há foto a conferir.
   apps: [
-    { app: 'CAS_TV', instalado: false, motivo: 'O cliente já tinha' },
+    { app: 'CAS_TV', instalado: false, motivo: 'O cliente não quis' },
     { app: 'SAC', instalado: false, motivo: 'O aparelho do cliente não aceita' },
   ],
 };
@@ -246,7 +246,7 @@ describe('FinalizacaoService.finalizar', () => {
       gera_comissao: 'S',
       mensagem:
         'Troquei a ONU queimada, sinal -19 dBm.\n\n' +
-        'App CAS TV: não instalado — O cliente já tinha.\n' +
+        'App CAS TV: não instalado — O cliente não quis.\n' +
         'App SAC: não instalado — O aparelho do cliente não aceita.\n' +
         '— Finalizada pelo celular por Cleyson.',
       latitude: '-12.9714000',
@@ -456,7 +456,7 @@ describe('a assinatura do cliente', () => {
     expect(r.finalizacao).toMatchObject({ situacao: 'GRAVADO', assinadaPor: 'Maria da Silva', semAssinatura: null });
     expect(t.ixc.action.mock.calls[0][1].mensagem).toBe(
       'Troquei a ONU queimada, sinal -19 dBm.\n\n' +
-        'App CAS TV: não instalado — O cliente já tinha.\n' +
+        'App CAS TV: não instalado — O cliente não quis.\n' +
         'App SAC: não instalado — O aparelho do cliente não aceita.\n' +
         'Assinada por Maria da Silva — a assinatura está nos arquivos da OS.\n' +
         '— Finalizada pelo celular por Cleyson.',
@@ -543,7 +543,7 @@ describe('a análise de risco da OS', () => {
 describe('o passo dos apps', () => {
   const instalouCasTv = [
     { app: 'CAS_TV', instalado: true },
-    { app: 'SAC', instalado: false, motivo: 'O cliente já tinha' },
+    { app: 'SAC', instalado: false, motivo: 'O aparelho do cliente não aceita' },
   ];
 
   it('a foto do app vai aos arquivos da OS com a descrição do app, como foto', async () => {
@@ -579,12 +579,12 @@ describe('o passo dos apps', () => {
       situacao: 'GRAVADO',
       apps: [
         { app: 'CAS_TV', instalado: true, motivo: null },
-        { app: 'SAC', instalado: false, motivo: 'O cliente já tinha' },
+        { app: 'SAC', instalado: false, motivo: 'O aparelho do cliente não aceita' },
       ],
     });
     expect(t.ixc.action.mock.calls[0][1].mensagem).toContain(
       'App CAS TV: instalado — a foto está nos arquivos da OS.\n' +
-        'App SAC: não instalado — O cliente já tinha.\n',
+        'App SAC: não instalado — O aparelho do cliente não aceita.\n',
     );
   });
 
@@ -622,14 +622,34 @@ describe('o passo dos apps', () => {
         nome: 'CAS TV',
         motivos: ['O cliente já tinha', 'O cliente não quis', 'O aparelho do cliente não aceita'],
         obrigatorio: null,
+        motivosComFoto: ['O cliente já tinha'],
       },
       {
         codigo: 'SAC',
         nome: 'SAC',
         motivos: ['O cliente já tinha', 'O aparelho do cliente não aceita'],
         obrigatorio: 'o cliente precisa dele para pagar',
+        motivosComFoto: ['O cliente já tinha'],
       },
     ]);
+  });
+
+  it('"o cliente já tinha" só fecha com a foto do app, e a mensagem diz que ela está na OS', async () => {
+    const t = montar();
+    const jaTinha = [PEDIDO.apps[0], { app: 'SAC', instalado: false, motivo: 'O cliente já tinha' }];
+    await expect(t.service.finalizar(login, OS.id, { ...PEDIDO, apps: jaTinha })).rejects.toThrow(
+      /Falta a foto do app SAC: com "O cliente já tinha"/,
+    );
+    expect(t.finalizacoes).toHaveLength(0);
+    // Leu os arquivos da OS para conferir, mesmo com nada instalado.
+    expect(t.doIxc.arquivosDaOs).toHaveBeenCalledWith(OS.id);
+
+    await t.service.anexarFotoDoApp(login, OS.id, 'SAC', FOTO);
+    const r = await t.service.finalizar(login, OS.id, { ...PEDIDO, apps: jaTinha });
+    expect(r.finalizacao.situacao).toBe('GRAVADO');
+    expect(t.ixc.action.mock.calls[0][1].mensagem).toContain(
+      'App SAC: não instalado — O cliente já tinha; a foto está nos arquivos da OS.\n',
+    );
   });
 
   it('o SAC "não quis" não fecha a OS', async () => {

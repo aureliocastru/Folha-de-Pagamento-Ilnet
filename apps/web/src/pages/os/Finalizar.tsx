@@ -567,10 +567,16 @@ function motivoValido(app: AppParaInstalar, motivo: string): boolean {
   return m.length >= 3 && (!app.obrigatorio || app.motivos.includes(m));
 }
 
+/** A resposta pede a foto do app? Instalado, sempre; não instalado, no "já tinha" (`motivosComFoto`). */
+function pedeFoto(app: AppParaInstalar, r: RespostaDoApp): boolean {
+  return r.instalado || app.motivosComFoto.includes(r.motivo.trim());
+}
+
 /** O app está respondido, e do jeito que a API aceita? */
 function appPronto(app: AppParaInstalar, r: RespostaDoApp | undefined, fotosDoApp: number): boolean {
   if (!r) return false;
-  return r.instalado ? fotosDoApp > 0 : motivoValido(app, r.motivo);
+  if (!r.instalado && !motivoValido(app, r.motivo)) return false;
+  return !pedeFoto(app, r) || fotosDoApp > 0;
 }
 
 /**
@@ -628,7 +634,9 @@ function PassoDosApps({
                 ? `Instalado · ${fotos} foto${fotos > 1 ? 's' : ''} na OS`
                 : 'Instalado — falta a foto'
               : motivoValido(app, r.motivo)
-                ? `Não instalado: ${r.motivo.trim()}`
+                ? pedeFoto(app, r) && fotos === 0
+                  ? `${r.motivo.trim()} — falta a foto`
+                  : `Não instalado: ${r.motivo.trim()}`
                 : app.obrigatorio
                   ? `Obrigatório: ${app.obrigatorio}`
                   : 'Não instalado — falta o motivo';
@@ -701,7 +709,8 @@ function PassoDosApps({
  * Um app: instalou ou não. A foto vai para a aba "Arquivos" da OS no IXC no
  * toque — com a descrição "App CAS TV", posta pela API —, e a que já está lá
  * vale. Instalado pede ao menos uma; não instalado pede o motivo, e a foto é
- * opcional (a tela do aparelho que não aceita, por exemplo).
+ * opcional (a tela do aparelho que não aceita, por exemplo) — menos no "o
+ * cliente já tinha", que a pede: ela mostra o app no aparelho do cliente.
  *
  * O app obrigatório (o SAC, que o cliente precisa para pagar) diz isso no
  * alto, e só aceita os motivos dele — sem "não quis", sem "outro motivo".
@@ -763,8 +772,10 @@ function JanelaDoApp({
   }
 
   const ocupado = preparando || anexar.isPending;
-  const pronto =
-    instalado === true ? fotos.length > 0 : instalado === false ? motivoValido(app, motivo) : false;
+  /** Instalado pede a foto; não instalado, só no "já tinha" — a foto mostra o app no aparelho do cliente. */
+  const fotoObrigatoria = instalado !== null && pedeFoto(app, { instalado, motivo });
+  const motivoOk = instalado !== false || motivoValido(app, motivo);
+  const pronto = instalado !== null && motivoOk && (!fotoObrigatoria || fotos.length > 0);
 
   return (
     <Janela titulo={`Instalar ${app.nome}`} onFechar={onFechar}>
@@ -825,7 +836,11 @@ function JanelaDoApp({
         {instalado !== null && (
           <div className="space-y-2">
             <p className="rotulo">
-              {instalado ? 'Foto do app instalado (obrigatória)' : 'Foto (opcional)'}
+              {instalado
+                ? 'Foto do app instalado (obrigatória)'
+                : fotoObrigatoria
+                  ? 'Foto do app no aparelho do cliente (obrigatória)'
+                  : 'Foto (opcional)'}
             </p>
             {fotos.length > 0 && (
               <ul className="space-y-1 text-[13px] text-tinta-700">
@@ -882,11 +897,11 @@ function JanelaDoApp({
           >
             {pronto
               ? 'Pronto'
-              : instalado === true
-                ? 'Falta a foto'
-                : instalado === false
+              : instalado === null
+                ? 'Instalou ou não?'
+                : !motivoOk
                   ? 'Falta o motivo'
-                  : 'Instalou ou não?'}
+                  : 'Falta a foto'}
           </button>
           <button type="button" onClick={onFechar} disabled={ocupado} className="btn btn-sutil">
             Cancelar

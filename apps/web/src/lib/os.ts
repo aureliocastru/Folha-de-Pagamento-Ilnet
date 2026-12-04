@@ -159,6 +159,8 @@ export interface AppParaInstalar {
    * pagar"). Aí não instalar só vale com um dos `motivos`, sem "outro motivo".
    */
   obrigatorio: string | null;
+  /** Os motivos de não instalar que também pedem a foto do app (o "já tinha"). */
+  motivosComFoto: string[];
 }
 
 /** O que o técnico disse de um app: instalou, ou por que não. */

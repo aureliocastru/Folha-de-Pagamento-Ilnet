@@ -10,6 +10,8 @@
 
 import {
   APPS_DA_FINALIZACAO,
+  appPedeFoto,
+  motivoComparavel,
   type AppDaLista,
   type AppNaFinalizacao,
   type AssuntoDoIxc,
@@ -293,8 +295,9 @@ function inicioNaTela(d: Date): string {
 
 /**
  * O passo "Apps" está completo? Cada app da lista respondido: instalado, com a
- * foto dele na OS; ou não instalado, com o motivo (a foto, aí, é opcional). O
- * app obrigatório (o SAC) só fica sem instalar com um dos motivos dele.
+ * foto dele na OS; ou não instalado, com o motivo (a foto, aí, é opcional —
+ * menos no "já tinha", que a pede). O app obrigatório (o SAC) só fica sem
+ * instalar com um dos motivos dele.
  */
 export function motivoDosApps(
   apps: AppNaFinalizacao[],
@@ -305,13 +308,7 @@ export function motivoDosApps(
     const app: Pick<AppDaLista, 'motivos' | 'obrigatorio'> = regra;
     const resposta = apps.find((a) => a.app === codigo);
     if (!resposta) return `Diga se instalou o app ${nome}, no passo dos apps.`;
-    if (resposta.instalado && !fotosDosApps.has(codigo)) {
-      return (
-        `Falta a foto do app ${nome} instalado nos arquivos da OS no IXC. ` +
-        'Tire no passo dos apps.'
-      );
-    }
-    const motivo = (resposta.motivo ?? '').trim();
+    const motivo = motivoComparavel(resposta.motivo);
     if (!resposta.instalado && motivo.length < 3) {
       return `Diga por que o app ${nome} não foi instalado, no passo dos apps.`;
     }
@@ -320,6 +317,12 @@ export function motivoDosApps(
         `O app ${nome} é obrigatório: ${app.obrigatorio}. Sem instalar, só se ` +
         `${app.motivos.map((m) => `"${m}"`).join(' ou ')}. Instale e tire a foto, no passo dos apps.`
       );
+    }
+    if (appPedeFoto(resposta) && !fotosDosApps.has(codigo)) {
+      return resposta.instalado
+        ? `Falta a foto do app ${nome} instalado nos arquivos da OS no IXC. Tire no passo dos apps.`
+        : `Falta a foto do app ${nome}: com "${motivo}", a foto do app no aparelho do cliente é ` +
+            'obrigatória. Tire no passo dos apps.';
     }
   }
   return null;

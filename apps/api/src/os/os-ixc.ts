@@ -734,6 +734,11 @@ export interface AppDaLista {
    * técnico pode escrever outro motivo.
    */
   obrigatorio: string | null;
+  /**
+   * Os motivos de não instalar que também pedem a foto do app — o "já tinha":
+   * a foto mostra o app no aparelho do cliente. Nos outros, ela é opcional.
+   */
+  motivosComFoto: readonly string[];
 }
 
 /**
@@ -743,6 +748,9 @@ export interface AppDaLista {
  *
  * O SAC é obrigatório (pedido de 04/12/2026): o cliente precisa dele para
  * pagar. Sem instalar, só se ele já tinha, ou se o aparelho dele não aceita.
+ *
+ * "O cliente já tinha" pede a foto do app, nos dois (pedido de 04/12/2026): é
+ * a prova de que ele já está no aparelho do cliente.
  */
 export const APPS_DA_FINALIZACAO = [
   {
@@ -750,12 +758,14 @@ export const APPS_DA_FINALIZACAO = [
     nome: 'CAS TV',
     motivos: ['O cliente já tinha', 'O cliente não quis', 'O aparelho do cliente não aceita'],
     obrigatorio: null,
+    motivosComFoto: ['O cliente já tinha'],
   },
   {
     codigo: 'SAC',
     nome: 'SAC',
     motivos: ['O cliente já tinha', 'O aparelho do cliente não aceita'],
     obrigatorio: 'o cliente precisa dele para pagar',
+    motivosComFoto: ['O cliente já tinha'],
   },
 ] as const satisfies readonly AppDaLista[];
 
@@ -769,6 +779,21 @@ export function ehCodigoDeApp(v: unknown): v is CodigoDoApp {
 
 export function nomeDoApp(codigo: CodigoDoApp): string {
   return APPS_DA_FINALIZACAO.find((a) => a.codigo === codigo)?.nome ?? codigo;
+}
+
+/** O motivo como se compara com a lista: sem espaço nas pontas, sem o ponto final. */
+export function motivoComparavel(motivo: string | null | undefined): string {
+  return (motivo ?? '').trim().replace(/\.$/, '');
+}
+
+/**
+ * A resposta pede a foto do app nos arquivos da OS? Instalado, sempre; não
+ * instalado, quando o motivo é um dos `motivosComFoto` do app (o "já tinha").
+ */
+export function appPedeFoto(resposta: { app: string; instalado: boolean; motivo: string | null }): boolean {
+  if (resposta.instalado) return true;
+  const comFoto: readonly string[] = APPS_DA_FINALIZACAO.find((a) => a.codigo === resposta.app)?.motivosComFoto ?? [];
+  return comFoto.includes(motivoComparavel(resposta.motivo));
 }
 
 /**
@@ -897,7 +922,8 @@ export function mensagemDoFechamento(
     .map((a) =>
       a.instalado
         ? `App ${nomeDoApp(a.app)}: instalado — a foto está nos arquivos da OS.\n`
-        : `App ${nomeDoApp(a.app)}: não instalado — ${(a.motivo ?? 'sem motivo').trim().replace(/\.$/, '')}.\n`,
+        : `App ${nomeDoApp(a.app)}: não instalado — ${motivoComparavel(a.motivo) || 'sem motivo'}` +
+          (appPedeFoto(a) ? '; a foto está nos arquivos da OS.\n' : '.\n'),
     )
     .join('');
   const linhaDaAssinatura = assinatura.assinadaPor

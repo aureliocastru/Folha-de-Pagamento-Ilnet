@@ -9,6 +9,7 @@ import { OsDoIxcService } from './os-do-ixc.service';
 import {
   APPS_DA_FINALIZACAO,
   appDaFoto,
+  appPedeFoto,
   CAMPO_DO_ARQUIVO_DA_OS,
   CLASSIFICACAO_DO_ARQUIVO,
   DESCRICAO_DA_ASSINATURA,
@@ -54,7 +55,14 @@ export interface ParaFinalizar {
     assinaturaObrigatoria: boolean;
   };
   /** Os apps do passo "Apps", na ordem dos botões. */
-  apps: Array<{ codigo: CodigoDoApp; nome: string; motivos: string[]; obrigatorio: string | null }>;
+  apps: Array<{
+    codigo: CodigoDoApp;
+    nome: string;
+    motivos: string[];
+    obrigatorio: string | null;
+    /** Os motivos de não instalar que também pedem a foto (o "já tinha"). */
+    motivosComFoto: string[];
+  }>;
   /** Por que esta OS não se finaliza pelo celular — mostrado antes de preencher. */
   recusa: string | null;
   /** A finalização já começada (pendente ou recusada), para preencher de novo. */
@@ -174,6 +182,7 @@ export class FinalizacaoService {
         nome: a.nome,
         motivos: [...a.motivos],
         obrigatorio: a.obrigatorio,
+        motivosComFoto: [...a.motivosComFoto],
       })),
       recusa:
         os.status === 'F'
@@ -306,7 +315,7 @@ export class FinalizacaoService {
     const apps = appsDoPedido(pedido.apps);
     const contagem = await this.contarExigidos(os, assunto, existente?.itens ?? [], {
       disseQueAssinou: !!assinadaPor,
-      instalouApp: apps.some((a) => a.instalado),
+      fotoDeApp: apps.some(appPedeFoto),
     });
     const motivo = motivoParaNaoFinalizar({
       status: os.status,
@@ -592,14 +601,14 @@ export class FinalizacaoService {
    * O que a OS tem do que o assunto exige: no IXC, e anotado para ir antes do
    * fechamento. As fotos, a assinatura e as fotos dos apps, só no IXC — elas
    * vão para lá no toque de anexar. Só lê o IXC quando o assunto exige alguma
-   * coisa (ou quando o técnico diz que o cliente assinou, ou que instalou um
-   * app, para conferir).
+   * coisa (ou quando o técnico diz que o cliente assinou, ou dá uma resposta de
+   * app que pede foto, para conferir).
    */
   private async contarExigidos(
     os: OsDoIxc,
     assunto: AssuntoDoIxc,
     itens: Array<{ tipo: string; situacao: SituacaoItemDeOs }>,
-    disse: { disseQueAssinou: boolean; instalouApp: boolean },
+    disse: { disseQueAssinou: boolean; fotoDeApp: boolean },
   ): Promise<{
     aparelhos: number;
     produtos: number;
@@ -610,7 +619,7 @@ export class FinalizacaoService {
     const aindaVao = (tipo: string) =>
       itens.filter((i) => i.tipo === tipo && PODE_IR.includes(i.situacao)).length;
     const lerArquivos =
-      assunto.fotosExigidas > 0 || assunto.assinaturaObrigatoria || disse.disseQueAssinou || disse.instalouApp;
+      assunto.fotosExigidas > 0 || assunto.assinaturaObrigatoria || disse.disseQueAssinou || disse.fotoDeApp;
     const [aparelhos, produtos, arquivos] = await Promise.all([
       assunto.aparelhosExigidos > 0 ? this.doIxc.comodatosDaOs(os.id).then((l) => l.length) : 0,
       assunto.produtosExigidos > 0 ? this.doIxc.materiaisDaOs(os.id).then((l) => l.length) : 0,

@@ -252,7 +252,7 @@ describe('motivoParaNaoFinalizar', () => {
       semAssinatura: null as string | null,
       apps: [
         { app: 'CAS_TV', instalado: true, motivo: null },
-        { app: 'SAC', instalado: false, motivo: 'O cliente já tinha' },
+        { app: 'SAC', instalado: false, motivo: 'O aparelho do cliente não aceita' },
       ] as AppNaFinalizacao[],
     },
     aparelhos: 0,
@@ -350,16 +350,17 @@ describe('motivoParaNaoFinalizar', () => {
 
   it('o SAC é obrigatório: sem instalar, só se o cliente já tinha ou o aparelho não aceita', () => {
     const casTv = { app: 'CAS_TV' as const, instalado: false, motivo: 'O cliente não quis' };
-    const sac = (motivo: string) =>
+    const sac = (motivo: string, fotos: CodigoDoApp[] = []) =>
       motivoParaNaoFinalizar({
         ...base,
         pedido: { ...base.pedido, apps: [casTv, { app: 'SAC', instalado: false, motivo }] },
-        fotosDosApps: new Set(),
+        fotosDosApps: new Set(fotos),
       });
 
     expect(sac('O cliente não quis')).toMatch(/O app SAC é obrigatório: o cliente precisa dele para pagar/);
     expect(sac('Estava sem tempo')).toMatch(/"O cliente já tinha" ou "O aparelho do cliente não aceita"/);
-    expect(sac('O cliente já tinha')).toBeNull();
+    // "Já tinha" vale, com a foto do app no aparelho do cliente.
+    expect(sac('O cliente já tinha', ['SAC'])).toBeNull();
     expect(sac(' O aparelho do cliente não aceita ')).toBeNull();
     // O CAS TV não é obrigatório: "não quis" e o motivo escrito à mão valem.
     expect(
@@ -369,12 +370,37 @@ describe('motivoParaNaoFinalizar', () => {
           ...base.pedido,
           apps: [
             { app: 'CAS_TV', instalado: false, motivo: 'TV do cliente é antiga' },
-            { app: 'SAC', instalado: false, motivo: 'O cliente já tinha' },
+            { app: 'SAC', instalado: false, motivo: 'O aparelho do cliente não aceita' },
           ],
         },
         fotosDosApps: new Set(),
       }),
     ).toBeNull();
+  });
+
+  it('"o cliente já tinha" pede a foto do app, nos dois apps; os outros motivos não', () => {
+    const naoInstalados = (casTv: string, sac: string, fotos: CodigoDoApp[] = []) =>
+      motivoParaNaoFinalizar({
+        ...base,
+        pedido: {
+          ...base.pedido,
+          apps: [
+            { app: 'CAS_TV', instalado: false, motivo: casTv },
+            { app: 'SAC', instalado: false, motivo: sac },
+          ],
+        },
+        fotosDosApps: new Set(fotos),
+      });
+
+    expect(naoInstalados('O cliente já tinha', 'O aparelho do cliente não aceita')).toMatch(
+      /Falta a foto do app CAS TV: com "O cliente já tinha", a foto do app no aparelho do cliente é obrigatória/,
+    );
+    expect(naoInstalados('O cliente não quis', 'O cliente já tinha.')).toMatch(/Falta a foto do app SAC/);
+    expect(naoInstalados('O cliente já tinha', 'O cliente já tinha', ['CAS_TV', 'SAC'])).toBeNull();
+    // A foto de um app não serve para o outro.
+    expect(naoInstalados('O cliente já tinha', 'O cliente já tinha', ['CAS_TV'])).toMatch(/Falta a foto do app SAC/);
+    // "Não quis" e "não aceita" seguem sem foto.
+    expect(naoInstalados('O cliente não quis', 'O aparelho do cliente não aceita')).toBeNull();
   });
 
   it('o aparelho e o produto que o assunto exige contam o que está no IXC e o que vai antes', () => {
