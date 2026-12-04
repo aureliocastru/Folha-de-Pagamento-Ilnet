@@ -100,10 +100,16 @@ export class CriarAprDto {
   @Min(1)
   osIxcId?: number;
 
+  /**
+   * Na APR da OS ele já vem preenchido com o cliente e o endereço do IXC, e a
+   * referência de lá às vezes é longa: com 200 o técnico travava num campo
+   * que nem digitou (04/12/2026). A coluna não tem limite; os 500 são só para
+   * não aceitar um texto sem fim. O campo da tela tem o mesmo limite.
+   */
   @Transform(texto)
   @IsString()
   @MinLength(3, { message: 'Diga onde é o serviço' })
-  @MaxLength(200)
+  @MaxLength(500, { message: 'O local da atividade passou de 500 letras: encurte-o no primeiro passo' })
   local!: string;
 
   @Transform(texto)

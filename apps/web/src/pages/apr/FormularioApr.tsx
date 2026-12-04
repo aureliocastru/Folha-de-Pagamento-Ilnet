@@ -256,8 +256,9 @@ export function FormularioApr({
   }, [aprId, id, pessoas.data, colaborador.isFetched, colaborador.data]);
 
   // Na APR da OS, o local é o da OS: o cliente e o endereço, como o IXC tem.
+  // Cortado nos 500 do campo — o `maxLength` só barra o que se digita.
   useEffect(() => {
-    if (!id && os?.local) setLocal((atual) => atual || os.local);
+    if (!id && os?.local) setLocal((atual) => atual || os.local.slice(0, 500).trimEnd());
   }, [id, os?.local]);
 
   /*
@@ -776,11 +777,13 @@ function PassoServico(p: {
         <label className="rotulo" htmlFor="local">
           Local da atividade
         </label>
+        {/* O mesmo limite da API: quem digita para nele, em vez de só descobrir no passo seguinte. */}
         <input
           id="local"
           className="campo"
           value={p.local}
           onChange={(e) => p.setLocal(e.target.value)}
+          maxLength={500}
           autoComplete="off"
         />
       </div>

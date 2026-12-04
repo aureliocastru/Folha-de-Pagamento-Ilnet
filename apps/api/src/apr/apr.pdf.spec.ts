@@ -8,7 +8,8 @@ import {
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as zlib from 'node:zlib';
-import { gerarAprPdf, type DadosDaApr } from './apr.pdf';
+import PDFDocument from 'pdfkit';
+import { gerarAprPdf, textoDoRodape, type DadosDaApr } from './apr.pdf';
 
 /**
  * O papel é desenhado à mão — retângulo por retângulo, e o `tsc` não vê nada
@@ -341,6 +342,41 @@ describe('gerarAprPdf', () => {
 
     expect(texto).toContain('em andamento');
     expect(texto).not.toMatch(/RASCUNHO|CANCELADA/);
+  });
+
+  it('o local da APR da OS, com o endereço longo do IXC, não estoura a folha', async () => {
+    const local = 'Maria da Silva — Rua das Palmeiras, 42, casa dos fundos, ' + 'perto da igreja, '.repeat(25);
+    const pdf = await gerarAprPdf(
+      dados({ local: local.slice(0, 500), orientacoes: 'Conferir a OS.', planoResgate: 'SAMU 192.' }),
+    );
+
+    expect(pareceUmPdf(pdf)).toBe(true);
+    // O local inteiro quebra em linhas na identificação, e o rodapé encurta:
+    // a APR continua com as duas folhas de sempre.
+    expect(contarPaginas(pdf)).toBe(2);
+  });
+
+  it('o rodapé encurta o local para caber numa linha, e o resto fica inteiro', () => {
+    const doc = new PDFDocument({ size: 'A4' });
+    doc.font('Helvetica').fontSize(6.5);
+    const largura = 440;
+    const d = dados({ local: 'Rua das Palmeiras, perto da igreja, '.repeat(14) });
+
+    const texto = textoDoRodape(doc, d, largura);
+
+    expect(doc.widthOfString(texto)).toBeLessThanOrEqual(largura);
+    expect(texto).toMatch(/^APR nº 42 · Rua das Palmeiras, .*… · 21\/08\/2026 {2}\| {2}SAMU 192/);
+    expect(texto).toContain('ILNET (99) 98476-8237');
+  });
+
+  it('o rodapé com local curto sai como sempre saiu', () => {
+    const doc = new PDFDocument({ size: 'A4' });
+    doc.font('Helvetica').fontSize(6.5);
+
+    expect(textoDoRodape(doc, dados(), 440)).toBe(
+      'APR nº 42 · Rua das Palmeiras, poste 42 — Imperatriz/MA · 21/08/2026' +
+        '  |  SAMU 192 · Bombeiros 193 · ILNET (99) 98476-8237',
+    );
   });
 
   it('a logo está onde o desenho a procura', () => {

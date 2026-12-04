@@ -803,17 +803,9 @@ function numerarPaginas(doc: PDFKit.PDFDocument, d: DadosDaApr): void {
       x += doc.widthOfString(marca) + 6;
     }
 
-    doc
-      .fillColor(TINTA_FRACA)
-      .font('Helvetica')
-      .fontSize(6.5)
-      .text(
-        `APR nº ${d.numero} · ${d.local} · ${dia(d.inicioEm)}` +
-          (d.telefonesEmergencia ? `  |  ${d.telefonesEmergencia}` : ''),
-        x,
-        y,
-        { width: doc.page.width - MARGEM - 60 - x, lineBreak: false },
-      );
+    const largura = doc.page.width - MARGEM - 60 - x;
+    doc.fillColor(TINTA_FRACA).font('Helvetica').fontSize(6.5);
+    doc.text(textoDoRodape(doc, d, largura), x, y, { width: largura, lineBreak: false });
 
     doc.text(
       `${i + 1} / ${faixa.count}`,
@@ -844,6 +836,27 @@ function fim(d: DadosDaApr): string {
   if (d.status === StatusApr.RASCUNHO) return 'APR ainda não liberada';
   if (d.status === StatusApr.CANCELADA) return 'cancelada sem encerramento';
   return 'em andamento';
+}
+
+/**
+ * A linha do rodapé, que tem de caber numa linha só: com `lineBreak: false` o
+ * pdfkit não quebra, e o que sobra passa por baixo do número da página e sai
+ * da folha. Quando não cabe, quem encurta é o local, com "…" — ele já está
+ * inteiro na identificação da primeira folha. O número da APR, o dia e os
+ * telefones de emergência ficam inteiros.
+ *
+ * Mede com a fonte que já está no `doc`.
+ */
+export function textoDoRodape(doc: PDFKit.PDFDocument, d: DadosDaApr, largura: number): string {
+  const montar = (local: string) =>
+    `APR nº ${d.numero} · ${local} · ${dia(d.inicioEm)}` +
+    (d.telefonesEmergencia ? `  |  ${d.telefonesEmergencia}` : '');
+  if (doc.widthOfString(montar(d.local)) <= largura) return montar(d.local);
+
+  const cortado = (n: number) => `${d.local.slice(0, n).trimEnd()}…`;
+  let n = d.local.length;
+  while (n > 0 && doc.widthOfString(montar(cortado(n))) > largura) n--;
+  return montar(cortado(n));
 }
 
 function marcaDoRodape(status: StatusApr): string | null {
