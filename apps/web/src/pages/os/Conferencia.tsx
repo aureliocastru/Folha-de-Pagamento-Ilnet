@@ -9,7 +9,8 @@ import {
   SITUACAO_DA_CONFERENCIA,
   diaNaTela,
   horaDoIxc,
-  type AparelhoDoIlnet,
+  type AparelhoParaEmprestar,
+  type AparelhosAchados,
   type ComodatoDevolvido,
   type ComodatoDoContrato,
   type ComodatoEmprestado,
@@ -38,7 +39,8 @@ import { ehAprDaOs, ehAssinatura, identificacaoDaPeca, type ArquivoDaOs } from '
  * O aparelho que sobrou no comodato do contrato (a ONU velha, depois da troca)
  * sai dali mesmo, com o botão ao lado dele: baixa no IXC, e a peça volta para o
  * almoxarifado ILNET. E o que faltou nele entra dali também: "Pôr em comodato"
- * lista os aparelhos da prateleira do ILNET, e o escolhido vai para o contrato.
+ * procura o aparelho pelo MAC, série ou número em todos os almoxarifados (só
+ * não aparece o que está em uso), e o escolhido vai para o contrato.
  *
  * O problema volta para o técnico, que vê no celular e responde. Quem conferiu
  * marca resolvida depois — e o relatório do mês conta quem acertou de primeira.
@@ -617,8 +619,8 @@ function DetalheDaOs({
  * contrato no IXC — a peça volta para o almoxarifado ILNET. É o acerto da ONU
  * velha que ficou no contrato depois da troca, sem precisar ir ao IXC.
  *
- * E o caminho de volta: "Pôr em comodato" escolhe um aparelho da prateleira
- * do ILNET e o põe no contrato — o que está com o cliente e faltava lá.
+ * E o caminho de volta: "Pôr em comodato" procura o aparelho em qualquer
+ * almoxarifado e o põe no contrato — o que está com o cliente e faltava lá.
  */
 function ComodatoAgora({
   osId,
@@ -654,7 +656,7 @@ function ComodatoAgora({
   });
 
   const emprestar = useMutation({
-    mutationFn: async (a: AparelhoDoIlnet) =>
+    mutationFn: async (a: AparelhoParaEmprestar) =>
       (
         await api.post<ComodatoEmprestado>(`/os/conferencia/os/${osId}/comodato/emprestar`, {
           patrimonioId: a.patrimonioId,
@@ -690,7 +692,7 @@ function ComodatoAgora({
               setEscolhendo(true);
             }}
             disabled={devolver.isPending}
-            title="Escolhe um aparelho do almoxarifado ILNET e põe em comodato neste contrato, no IXC"
+            title="Procura o aparelho em qualquer almoxarifado e põe em comodato neste contrato, no IXC"
             className="btn btn-neutro btn-p shrink-0"
           >
             Pôr em comodato
@@ -759,10 +761,16 @@ function ComodatoAgora({
   );
 }
 
+/** Letras e números que a busca no IXC pede, no mínimo. */
+const MINIMO_PARA_PROCURAR = 3;
+
 /**
- * Os aparelhos de cliente na prateleira do ILNET, lidos agora do IXC, com a
- * busca por MAC, série ou número — é assim que se acha a peça que está com o
- * cliente. Tocar num deles pergunta antes de gravar no contrato.
+ * O aparelho que vai para o contrato. A janela abre com os aparelhos de
+ * cliente na prateleira do ILNET; o que se digita (MAC, série ou número) é
+ * procurado no IXC em todos os almoxarifados — o ILNET, a van de um técnico,
+ * o Principal — e de qualquer modelo. O que está em uso (em comodato, vendido)
+ * não se escolhe: a tela só diz que achou, e como ele está. Tocar num
+ * aparelho pergunta antes de gravar no contrato.
  */
 function JanelaPorEmComodato({
   contratoId,
@@ -774,25 +782,50 @@ function JanelaPorEmComodato({
   contratoId: number;
   enviando: boolean;
   erro: string | null;
-  onEscolher: (a: AparelhoDoIlnet) => void;
+  onEscolher: (a: AparelhoParaEmprestar) => void;
   onFechar: () => void;
 }) {
   const [busca, setBusca] = useState('');
+  const [codigo, setCodigo] = useState('');
+  // O IXC é procurado um pouco depois da última tecla, e não a cada uma.
+  useEffect(() => {
+    const espera = setTimeout(() => setCodigo(busca.trim()), 400);
+    return () => clearTimeout(espera);
+  }, [busca]);
+
   const lista = useQuery({
     queryKey: ['os', 'conferencia', 'para-emprestar'],
     queryFn: async () => (await api.get<ParaEmprestar>('/os/conferencia/comodato/para-emprestar')).data,
     staleTime: 0,
   });
+  const procurando = codigo.replace(/[^0-9a-z]/gi, '').length >= MINIMO_PARA_PROCURAR;
+  const achados = useQuery({
+    queryKey: ['os', 'conferencia', 'para-emprestar', 'procurar', codigo],
+    queryFn: async () =>
+      (await api.get<AparelhosAchados>('/os/conferencia/comodato/procurar', { params: { codigo } })).data,
+    enabled: procurando,
+    staleTime: 0,
+  });
+
   const termo = semAcento(busca.trim());
-  const aparelhos = lista.data?.aparelhos ?? [];
-  const mostrados = termo
-    ? aparelhos.filter((a) => combina([a.descricao, a.mac, a.numeroSerie, a.numeroPatrimonial], termo))
-    : aparelhos;
+  const mostrados = useMemo(() => {
+    const daPrateleira = lista.data?.aparelhos ?? [];
+    if (!termo) return daPrateleira;
+    const vistos = new Set<number>();
+    return [
+      ...(procurando ? (achados.data?.aparelhos ?? []) : []),
+      ...daPrateleira.filter((a) => combina([a.descricao, a.mac, a.numeroSerie, a.numeroPatrimonial], termo)),
+    ].filter((a) => !vistos.has(a.patrimonioId) && vistos.add(a.patrimonioId));
+  }, [termo, procurando, achados.data, lista.data]);
+  const emUso = procurando && termo ? (achados.data?.emUso ?? []) : [];
+  const esperandoBusca = !!termo && (busca.trim() !== codigo || (procurando && achados.isFetching));
   const origem = lista.data?.almoxarifado ?? 'ILNET';
 
-  function escolher(a: AparelhoDoIlnet) {
+  function escolher(a: AparelhoParaEmprestar) {
     const qual = [a.descricao, identificacaoDaPeca(a)].filter(Boolean).join(', ');
-    if (!confirm(`Pôr ${qual} em comodato no contrato ${contratoId}, no IXC?\n\nO aparelho sai do almoxarifado ${origem}.`)) {
+    if (
+      !confirm(`Pôr ${qual} em comodato no contrato ${contratoId}, no IXC?\n\nO aparelho sai do almoxarifado ${a.almoxarifado}.`)
+    ) {
       return;
     }
     onEscolher(a);
@@ -801,62 +834,91 @@ function JanelaPorEmComodato({
   return (
     <Janela titulo={`Pôr em comodato no contrato ${contratoId}`} onFechar={onFechar} media>
       <p className="mb-3 text-[13px] text-tinta-500">
-        Os aparelhos de cliente que o IXC tem na prateleira de <strong>{origem}</strong>. O escolhido sai de lá e
-        fica emprestado neste contrato.
+        Digite o MAC, a série ou o número: o sistema procura em <strong>todos os almoxarifados</strong> do IXC. O que
+        está em comodato ou vendido não pode ir. Sem busca, a lista é a dos aparelhos de cliente em {origem}.
       </p>
-      {lista.isLoading && <Carregando texto={`Lendo a prateleira de ${origem} no IXC…`} />}
-      {lista.isError && <Aviso tom="erro">{mensagemErro(lista.error)}</Aviso>}
-      {lista.data?.semListaDeAparelhos && (
+      <input
+        value={busca}
+        onChange={(e) => setBusca(e.target.value)}
+        placeholder="Buscar por MAC, série, número ou modelo…"
+        className="campo mb-3"
+        autoComplete="off"
+        aria-label="Buscar aparelho"
+        autoFocus
+      />
+      {lista.isLoading && !termo && <Carregando texto={`Lendo a prateleira de ${origem} no IXC…`} />}
+      {lista.isError && !termo && <Aviso tom="erro">{mensagemErro(lista.error)}</Aviso>}
+      {lista.data?.semListaDeAparelhos && !termo && (
         <Aviso tom="atencao">
-          A base ainda não marcou nenhum modelo como aparelho de cliente (tela Lista da OS). Sem ela não dá para
-          separar aparelho de ferramenta.
+          A base ainda não marcou nenhum modelo como aparelho de cliente (tela Lista da OS), então a lista de {origem}{' '}
+          fica vazia. Procure o aparelho pelo MAC, série ou número.
         </Aviso>
       )}
-      {lista.data && !lista.data.semListaDeAparelhos && (
-        <>
-          <input
-            value={busca}
-            onChange={(e) => setBusca(e.target.value)}
-            placeholder="Buscar por MAC, série, número ou modelo…"
-            className="campo mb-3"
-            autoComplete="off"
-            aria-label="Buscar aparelho"
-            autoFocus
-          />
-          {mostrados.length === 0 ? (
-            <p className="rounded-xl border border-dashed border-tinta-300 px-4 py-5 text-center text-[13px] text-tinta-500">
-              {aparelhos.length === 0
-                ? `Nenhum aparelho de cliente disponível em ${origem} no IXC.`
-                : 'Nenhum aparelho com esse número.'}
-            </p>
-          ) : (
-            <ul className="max-h-[50vh] space-y-1.5 overflow-y-auto">
-              {mostrados.slice(0, 200).map((a) => (
-                <li key={a.patrimonioId}>
-                  <button
-                    type="button"
-                    onClick={() => escolher(a)}
-                    disabled={enviando}
-                    className="flex w-full items-start justify-between gap-3 rounded-xl border border-tinta-200 px-3.5 py-2.5 text-left transition hover:border-brand-400 hover:bg-brand-500/5 disabled:opacity-60"
-                  >
-                    <span className="min-w-0">
-                      <span className="block text-[14px] font-medium text-tinta-900">{a.descricao}</span>
-                      <span className="block break-all text-[12px] text-tinta-500">
-                        {identificacaoDaPeca(a) || `peça ${a.patrimonioId}`}
-                      </span>
-                    </span>
-                    <span className="shrink-0 text-[13px] font-medium text-brand-700 dark:text-brand-300">Pôr</span>
-                  </button>
-                </li>
-              ))}
-              {mostrados.length > 200 && (
-                <li className="px-1 pt-1 text-[12px] text-tinta-400">
-                  Mostrando 200 de {mostrados.length}. Busque pelo número para achar o seu.
-                </li>
-              )}
-            </ul>
+      {achados.isError && procurando && termo && <Aviso tom="erro">{mensagemErro(achados.error)}</Aviso>}
+      {mostrados.length === 0 ? (
+        (termo || (lista.data && !lista.data.semListaDeAparelhos)) && (
+          <p className="rounded-xl border border-dashed border-tinta-300 px-4 py-5 text-center text-[13px] text-tinta-500">
+            {!termo
+              ? `Nenhum aparelho de cliente disponível em ${origem}. Busque pelo MAC, série ou número para procurar nos outros almoxarifados.`
+              : esperandoBusca
+                ? 'Procurando em todos os almoxarifados do IXC…'
+                : !procurando
+                  ? `Digite ao menos ${MINIMO_PARA_PROCURAR} letras ou números para procurar em todos os almoxarifados.`
+                  : emUso.length > 0
+                    ? 'Nenhum aparelho disponível com esse número.'
+                    : 'Nenhum aparelho com esse número no IXC.'}
+          </p>
+        )
+      ) : (
+        <ul className="max-h-[50vh] space-y-1.5 overflow-y-auto">
+          {mostrados.slice(0, 200).map((a) => (
+            <li key={a.patrimonioId}>
+              <button
+                type="button"
+                onClick={() => escolher(a)}
+                disabled={enviando}
+                className="flex w-full items-start justify-between gap-3 rounded-xl border border-tinta-200 px-3.5 py-2.5 text-left transition hover:border-brand-400 hover:bg-brand-500/5 disabled:opacity-60"
+              >
+                <span className="min-w-0">
+                  <span className="block text-[14px] font-medium text-tinta-900">{a.descricao}</span>
+                  <span className="block break-all text-[12px] text-tinta-500">
+                    {identificacaoDaPeca(a) || `peça ${a.patrimonioId}`}
+                  </span>
+                  <span className="block text-[12px] text-tinta-400">em {a.almoxarifado}</span>
+                </span>
+                <span className="shrink-0 text-[13px] font-medium text-brand-700 dark:text-brand-300">Pôr</span>
+              </button>
+            </li>
+          ))}
+          {mostrados.length > 200 && (
+            <li className="px-1 pt-1 text-[12px] text-tinta-400">
+              Mostrando 200 de {mostrados.length}. Busque pelo número para achar o seu.
+            </li>
           )}
-        </>
+          {termo && esperandoBusca && (
+            <li className="px-1 pt-1 text-[12px] text-tinta-400">Procurando também nos outros almoxarifados…</li>
+          )}
+        </ul>
+      )}
+      {emUso.length > 0 && (
+        <div className="mt-3">
+          <p className="mb-1.5 text-[12px] font-medium text-tinta-500">Com esse número, mas em uso — não pode ir:</p>
+          <ul className="space-y-1.5">
+            {emUso.slice(0, 20).map((a) => (
+              <li
+                key={a.patrimonioId}
+                className="rounded-xl border border-dashed border-tinta-200 px-3.5 py-2 text-[12px] text-tinta-500"
+              >
+                <span className="block text-[13px] font-medium text-tinta-700">{a.descricao}</span>
+                <span className="block break-all">{identificacaoDaPeca(a) || `peça ${a.patrimonioId}`}</span>
+                <span className="block">
+                  {a.situacao}
+                  {a.almoxarifado && ` · ${a.almoxarifado}`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
       )}
       {enviando && <p className="mt-3 text-[13px] text-tinta-500">Gravando no contrato, no IXC…</p>}
       {erro && (

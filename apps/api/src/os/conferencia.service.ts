@@ -1,7 +1,7 @@
 import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { ConferenciaDeOs, Prisma } from '@prisma/client';
 import { ehAlmoxDaBase, NOME_DO_ALMOX_DA_BASE, numeroDoIxc } from '../almoxarifado/estoque.mapper';
-import { emParalelo, identidadeDaPeca, situacaoDaPeca } from '../almoxarifado/mover-tudo';
+import { emParalelo, identidadeDaPeca, normalizarCodigo, situacaoDaPeca } from '../almoxarifado/mover-tudo';
 import { hojeParaIxc } from '../almoxarifado/produtos-ixc';
 import { ProdutosService } from '../almoxarifado/produtos.service';
 import { tipoPeloConteudo } from '../arquivos/data-url';
@@ -40,7 +40,6 @@ import {
   type ComodatoDoContrato,
   type Coordenada,
 } from './os-ixc';
-import { motivoForaDosAparelhos } from './os.regras';
 import type { Login } from './os.service';
 import { TecnicosService } from './tecnicos.service';
 
@@ -151,13 +150,39 @@ export interface ComodatoDevolvido {
   aviso: string | null;
 }
 
-/** Os aparelhos que a conferência pode pôr no contrato: os da prateleira do ILNET. */
-export interface ParaEmprestar {
-  /** O almoxarifado de onde saem — o da base. */
+/** Um aparelho que a conferência pode pôr no contrato, e o almoxarifado de onde ele sai. */
+export interface AparelhoParaEmprestar extends AparelhoNoAlmox {
+  almoxId: number;
   almoxarifado: string;
-  aparelhos: AparelhoNoAlmox[];
+}
+
+/** A lista que a janela abre: os aparelhos de cliente da prateleira do ILNET. */
+export interface ParaEmprestar {
+  /** O almoxarifado da lista — o da base. */
+  almoxarifado: string;
+  aparelhos: AparelhoParaEmprestar[];
   /** A base ainda não marcou nenhum modelo como aparelho de cliente (tela "Lista da OS"). */
   semListaDeAparelhos: boolean;
+}
+
+/** Uma peça que combina com o código, mas que não pode sair: em comodato, vendida... */
+export interface AparelhoEmUso {
+  patrimonioId: number;
+  descricao: string;
+  numeroPatrimonial: string | null;
+  mac: string | null;
+  numeroSerie: string | null;
+  /** "em comodato", "vendida"... */
+  situacao: string;
+  almoxarifado: string | null;
+}
+
+/** O que a busca pelo código achou no IXC, em todos os almoxarifados. */
+export interface AparelhosAchados {
+  /** Os que podem ir para o contrato: disponíveis em algum almoxarifado. */
+  aparelhos: AparelhoParaEmprestar[];
+  /** Os que combinam com o código, mas estão em uso — para a tela dizer por que não aparecem. */
+  emUso: AparelhoEmUso[];
 }
 
 /** O que a conferência fez ao pôr um aparelho em comodato no contrato. */
@@ -196,11 +221,11 @@ interface Leitura {
  * hora. A OS com problema volta para o técnico, que vê no celular e responde;
  * quem conferiu marca resolvida depois.
  *
- * As escritas no IXC são as do comodato do contrato, sempre com o
- * almoxarifado da base: tirar um aparelho (`devolverComodato`) — a ONU velha
- * que ficou lá depois da troca se acerta dali mesmo, e a peça volta para o
- * ILNET — e pôr um (`emprestarComodato`), tirado da prateleira do ILNET, para
- * o aparelho que está com o cliente e faltava no contrato.
+ * As escritas no IXC são as do comodato do contrato: tirar um aparelho
+ * (`devolverComodato`) — a ONU velha que ficou lá depois da troca se acerta
+ * dali mesmo, e a peça volta para o ILNET — e pôr um (`emprestarComodato`),
+ * tirado de qualquer almoxarifado em que ele esteja disponível, para o
+ * aparelho que está com o cliente e faltava no contrato.
  */
 @Injectable()
 export class ConferenciaService {
@@ -498,29 +523,81 @@ export class ConferenciaService {
    */
   async paraEmprestar(): Promise<ParaEmprestar> {
     const [base, lista] = await Promise.all([
-      this.almoxDaBase('É de lá que o aparelho sai'),
+      this.almoxDaBase('É a lista que a janela abre'),
       this.listaDeAparelhos(),
     ]);
     const modelos = new Set(lista.filter((m) => m.ativo).map((m) => m.produtoId));
     const naPrateleira = modelos.size > 0 ? await this.doIxc.aparelhosNoAlmox(base.id) : [];
     return {
       almoxarifado: base.nome,
-      aparelhos: naPrateleira.filter((a) => modelos.has(a.produtoId)),
+      aparelhos: naPrateleira
+        .filter((a) => modelos.has(a.produtoId))
+        .map((a) => ({ ...a, almoxId: base.id, almoxarifado: base.nome })),
       semListaDeAparelhos: modelos.size === 0,
     };
   }
 
   /**
-   * Põe um aparelho do almoxarifado da base ("ILNET") em comodato no contrato
-   * da OS, no IXC. Pedido de 03/12/2026: quem confere vê que o aparelho que
-   * está com o cliente não está no contrato, e acerta dali mesmo, sem ir ao
-   * IXC — o par do "Tirar do comodato".
+   * Os aparelhos que têm o código (MAC, série ou número patrimonial), em
+   * qualquer almoxarifado do IXC. Pedido de 05/12/2026: quem confere procura a
+   * peça que está com o cliente, e ela pode estar na van de um técnico ou no
+   * Principal, e não só no ILNET — e pode ser de qualquer modelo. Só não sai o
+   * que está em uso (em comodato, vendido, inutilizado, preso numa
+   * transferência): esses voltam à parte, para a tela dizer por que a peça
+   * não aparece.
+   */
+  async procurarParaEmprestar(codigo: string): Promise<AparelhosAchados> {
+    if (normalizarCodigo(codigo).length < 3) {
+      throw new BadRequestException('Digite ao menos 3 letras ou números do MAC, da série ou do patrimônio.');
+    }
+    const [pecas, almoxarifados] = await Promise.all([
+      this.doIxc.pecasPeloCodigo(codigo),
+      this.almoxarifados(),
+    ]);
+    const nomeDoAlmox = (id: number) => (id > 0 ? (almoxarifados.get(id)?.nome ?? `Almoxarifado ${id}`) : null);
+    const achados: AparelhosAchados = { aparelhos: [], emUso: [] };
+    for (const p of pecas) {
+      const situacao = situacaoDaPeca(p.situacao);
+      const almoxarifado = nomeDoAlmox(p.almoxId);
+      if (situacao.naPrateleira && almoxarifado) {
+        achados.aparelhos.push({
+          patrimonioId: p.patrimonioId,
+          produtoId: p.produtoId,
+          descricao: p.descricao,
+          numeroPatrimonial: p.numeroPatrimonial,
+          mac: p.mac,
+          numeroSerie: p.numeroSerie,
+          situacao: p.situacao,
+          almoxId: p.almoxId,
+          almoxarifado,
+        });
+      } else {
+        achados.emUso.push({
+          patrimonioId: p.patrimonioId,
+          descricao: p.descricao,
+          numeroPatrimonial: p.numeroPatrimonial,
+          mac: p.mac,
+          numeroSerie: p.numeroSerie,
+          situacao: situacao.nome,
+          almoxarifado,
+        });
+      }
+    }
+    return achados;
+  }
+
+  /**
+   * Põe um aparelho em comodato no contrato da OS, no IXC. Pedido de
+   * 03/12/2026: quem confere vê que o aparelho que está com o cliente não está
+   * no contrato, e acerta dali mesmo, sem ir ao IXC — o par do "Tirar do
+   * comodato". Desde 05/12/2026 a peça sai do almoxarifado em que estiver (o
+   * ILNET, a van de um técnico, o Principal), e pode ser de qualquer modelo.
    *
    * É o "inserir" da aba Comodato do contrato (`cliente_contrato_comodato`),
    * e não o da OS: a OS já fechou. A peça é relida do IXC, e não tirada do que
-   * a tela mostrou — tem de estar no ILNET, na prateleira, e ser de um modelo
-   * da lista de aparelhos. Se o IXC responder erro, relê o contrato antes de
-   * dizer que não foi: a linha pode ter nascido. Depois, relê a peça; o que
+   * a tela mostrou — tem de estar disponível (na prateleira) num almoxarifado;
+   * a que está em uso não sai. Se o IXC responder erro, relê o contrato antes
+   * de dizer que não foi: a linha pode ter nascido. Depois, relê a peça; o que
    * não bater volta como aviso.
    */
   async emprestarComodato(osId: number, patrimonioId: number, quem: { nome: string }): Promise<ComodatoEmprestado> {
@@ -529,33 +606,31 @@ export class ConferenciaService {
     if (!os.contratoId) {
       throw new BadRequestException(`A OS ${osId} não tem contrato no IXC, e o comodato é do contrato.`);
     }
-    const [base, crua, lista] = await Promise.all([
-      this.almoxDaBase('É de lá que o aparelho sai'),
+    const [almoxarifados, crua] = await Promise.all([
+      this.almoxarifados(),
       this.doIxc.patrimonio(patrimonioId),
-      this.listaDeAparelhos(),
     ]);
     if (!crua) throw new BadRequestException('Esse aparelho não foi achado no IXC.');
     const peca = identidadeDaPeca(crua);
     const produtoId = numeroDoIxc(crua.id_produto);
     const onde = numeroDoIxc(crua.id_almoxarifado);
     const situacao = situacaoDaPeca(crua.situacao);
-    if (onde !== base.id || !situacao.naPrateleira) {
+    const almox = onde > 0 ? (almoxarifados.get(onde) ?? { id: onde, nome: `Almoxarifado ${onde}`, filialId: 0 }) : null;
+    if (!almox || !situacao.naPrateleira) {
       throw new BadRequestException(
-        `Esse aparelho já não está disponível em "${base.nome}" no IXC — está ${situacao.nome}` +
-          (onde !== base.id ? ` no almoxarifado #${onde}` : '') +
-          '. Abra a lista de novo para ver o que tem lá agora.',
+        `Esse aparelho não está disponível no IXC — está ${situacao.nome}` +
+          (almox ? ` em "${almox.nome}"` : '') +
+          '. Procure de novo para ver como ele está agora.',
       );
     }
     const produto = await this.doIxc.produtoParaOs(produtoId);
-    const foraDaLista = motivoForaDosAparelhos(produtoId, produto.descricao, lista);
-    if (foraDaLista) throw new BadRequestException(foraDaLista);
 
     const corpo = montarComodatoNoContrato(
       {
         contratoId: os.contratoId,
         loginId: os.loginId,
-        filialId: base.filialId || os.filialId,
-        almoxId: base.id,
+        filialId: almox.filialId || os.filialId,
+        almoxId: almox.id,
         dia: hojeParaIxc(),
       },
       produto,
@@ -573,7 +648,7 @@ export class ConferenciaService {
       .join(', ');
     this.logger.log(
       `${quem.nome} pôs em comodato no contrato ${os.contratoId} (conferência da OS ${osId}): ` +
-        `${qual} (peça ${patrimonioId}), tirado de "${base.nome}".`,
+        `${qual} (peça ${patrimonioId}), tirado de "${almox.nome}".`,
     );
 
     const [agora, depois] = await Promise.all([
@@ -582,7 +657,7 @@ export class ConferenciaService {
     ]);
     const aviso = avisoDoEmprestimo(agora, depois, patrimonioId, os.contratoId);
     if (aviso) this.logger.warn(`OS ${osId}, peça ${patrimonioId}: ${aviso}`);
-    return { comodatoDoContrato: agora, origem: base.nome, aviso };
+    return { comodatoDoContrato: agora, origem: almox.nome, aviso };
   }
 
   /** As OS com problema ainda aberto, de qualquer dia — a mais antiga primeiro. */
@@ -656,6 +731,12 @@ export class ConferenciaService {
       );
     }
     return base;
+  }
+
+  /** Todos os almoxarifados do IXC, pelo id — o nome e a filial de onde a peça sai. */
+  private async almoxarifados(): Promise<Map<number, { id: number; nome: string; filialId: number }>> {
+    const [, almoxarifados] = await this.produtos.paraMovimentar();
+    return new Map(almoxarifados.map((a) => [a.id, a]));
   }
 
   /** Os modelos de aparelho de cliente que a base marcou na lista da OS. */

@@ -1,6 +1,6 @@
 import { BadRequestException, Injectable, Logger } from '@nestjs/common';
 import { numeroDoIxc } from '../almoxarifado/estoque.mapper';
-import { identidadeDaPeca } from '../almoxarifado/mover-tudo';
+import { CAMPOS_DO_CODIGO, identidadeDaPeca, normalizarCodigo } from '../almoxarifado/mover-tudo';
 import { ProdutosService } from '../almoxarifado/produtos.service';
 import { IxcClient } from '../ixc/ixc.client';
 import {
@@ -41,6 +41,25 @@ export interface AparelhoNoAlmox {
   /** "1" Disponível ou "7" Disponível Técnico — vai no comodato como a situação de antes. */
   situacao: string;
 }
+
+/** Uma peça de patrimônio achada pelo código, em qualquer almoxarifado e situação. */
+export interface PecaPeloCodigo {
+  patrimonioId: number;
+  produtoId: number;
+  descricao: string;
+  numeroPatrimonial: string | null;
+  mac: string | null;
+  numeroSerie: string | null;
+  /** O almoxarifado em que a peça está no IXC (0 se em nenhum). */
+  almoxId: number;
+  /** A situação crua do IXC: "1" Disponível, "4" Comodato... */
+  situacao: string;
+  /** O código procurado é o MAC, o número ou a série inteiros — e não um pedaço. */
+  exata: boolean;
+}
+
+/** Quantas peças cada campo devolve na busca pelo código. */
+const PECAS_POR_CAMPO = 30;
 
 /**
  * As leituras do IXC que as ordens de serviço fazem. Só leitura: o que se
@@ -568,6 +587,69 @@ export class OsDoIxcService {
     }
     return [...porId.values()].sort(
       (a, b) =>
+        a.descricao.localeCompare(b.descricao, 'pt-BR') ||
+        (a.mac ?? '').localeCompare(b.mac ?? '', 'pt-BR'),
+    );
+  }
+
+  /**
+   * As peças cujo MAC, número patrimonial ou série tem o código — em qualquer
+   * almoxarifado e em qualquer situação; quem chama separa o que pode sair.
+   *
+   * O IXC não tem uma busca por "código da peça": cada um mora num campo
+   * (ver `CAMPOS_DO_CODIGO`), e a procura é em todos ao mesmo tempo, com o
+   * LIKE do webservice — quem digita o fim do MAC acha a peça. O MAC digitado
+   * com ":" e o gravado sem (ou o contrário) também se acham: procura-se o
+   * código como veio e, se for diferente, só com letras e números.
+   */
+  async pecasPeloCodigo(codigo: string): Promise<PecaPeloCodigo[]> {
+    const procurado = codigo.trim();
+    const alvo = normalizarCodigo(procurado);
+    const termos = [...new Set([procurado, alvo])].filter((t) => t.length > 0);
+    const porCampo = await Promise.all(
+      termos.flatMap((termo) =>
+        CAMPOS_DO_CODIGO.map((campo) =>
+          this.ixc
+            .list<Record<string, unknown>>('patrimonio', {
+              qtype: `patrimonio.${campo}`,
+              query: termo,
+              oper: 'L',
+              sortname: 'patrimonio.id',
+              sortorder: 'desc',
+              rp: PECAS_POR_CAMPO,
+            })
+            .then((r) => r.registros ?? [])
+            // Campo que este IXC não tem responde erro; os outros seguem.
+            .catch(() => [] as Array<Record<string, unknown>>),
+        ),
+      ),
+    );
+    const linhas = new Map<number, Record<string, unknown>>();
+    for (const l of porCampo.flat()) {
+      const id = numeroDoIxc(l.id);
+      if (id > 0) linhas.set(id, l);
+    }
+    const cadastros = await this.produtos.cadastrosPorId(
+      [...linhas.values()].map((l) => numeroDoIxc(l.id_produto)),
+    );
+    const pecas: PecaPeloCodigo[] = [];
+    for (const l of linhas.values()) {
+      const peca = identidadeDaPeca(l);
+      const produtoId = numeroDoIxc(l.id_produto);
+      if (produtoId <= 0) continue;
+      pecas.push({
+        ...peca,
+        produtoId,
+        descricao:
+          String(cadastros.get(produtoId)?.descricao ?? l.descricao ?? '').trim() || `Produto ${produtoId}`,
+        almoxId: numeroDoIxc(l.id_almoxarifado),
+        situacao: String(l.situacao ?? '').trim(),
+        exata: [peca.mac, peca.numeroPatrimonial, peca.numeroSerie].some((x) => normalizarCodigo(x) === alvo),
+      });
+    }
+    return pecas.sort(
+      (a, b) =>
+        Number(b.exata) - Number(a.exata) ||
         a.descricao.localeCompare(b.descricao, 'pt-BR') ||
         (a.mac ?? '').localeCompare(b.mac ?? '', 'pt-BR'),
     );

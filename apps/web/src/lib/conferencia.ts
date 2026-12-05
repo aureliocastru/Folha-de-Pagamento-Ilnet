@@ -101,29 +101,50 @@ export interface ComodatoDevolvido {
   aviso: string | null;
 }
 
-/** Um aparelho de cliente na prateleira do almoxarifado ILNET. */
-export interface AparelhoDoIlnet {
+/** Um aparelho disponível que a conferência pode pôr no contrato, e de onde ele sai. */
+export interface AparelhoParaEmprestar {
   patrimonioId: number;
   produtoId: number;
   descricao: string;
   numeroPatrimonial: string | null;
   mac: string | null;
   numeroSerie: string | null;
+  almoxId: number;
+  /** O almoxarifado de onde a peça sai ("ILNET", a van de um técnico...). */
+  almoxarifado: string;
 }
 
-/** O que a conferência pode pôr no contrato. */
+/** A lista que a janela abre: os aparelhos de cliente na prateleira do ILNET. */
 export interface ParaEmprestar {
-  /** O almoxarifado de onde sai ("ILNET"). */
+  /** O almoxarifado da lista ("ILNET"). */
   almoxarifado: string;
-  aparelhos: AparelhoDoIlnet[];
+  aparelhos: AparelhoParaEmprestar[];
   /** A base ainda não marcou nenhum modelo como aparelho de cliente. */
   semListaDeAparelhos: boolean;
+}
+
+/** Uma peça que combina com o código, mas está em uso (em comodato, vendida...). */
+export interface AparelhoEmUso {
+  patrimonioId: number;
+  descricao: string;
+  numeroPatrimonial: string | null;
+  mac: string | null;
+  numeroSerie: string | null;
+  /** "em comodato", "vendida"... */
+  situacao: string;
+  almoxarifado: string | null;
+}
+
+/** O que a busca pelo código achou no IXC, em todos os almoxarifados. */
+export interface AparelhosAchados {
+  aparelhos: AparelhoParaEmprestar[];
+  emUso: AparelhoEmUso[];
 }
 
 /** O que a API devolve ao pôr um aparelho em comodato no contrato. */
 export interface ComodatoEmprestado {
   comodatoDoContrato: ComodatoDoContrato[];
-  /** O almoxarifado de onde a peça saiu ("ILNET"). */
+  /** O almoxarifado de onde a peça saiu ("ILNET", a van de um técnico...). */
   origem: string;
   /** O que não bateu quando a peça foi relida no IXC. */
   aviso: string | null;

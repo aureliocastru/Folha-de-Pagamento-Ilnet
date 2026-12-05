@@ -9,9 +9,9 @@ import type { OsFechada } from './conferencia';
  *  - os avisos da lista do dia não releem o IXC a cada abertura;
  *  - o problema volta só para o técnico da OS, ele responde, e "conferida"
  *    depois disso é problema resolvido — com o motivo guardado para o mês;
- *  - o comodato do contrato se acerta dali, sempre com o almoxarifado ILNET:
- *    a peça que sobra volta para lá, e a que falta sai de lá — só aparelho
- *    de cliente, e só o que o IXC tem na prateleira agora.
+ *  - o comodato do contrato se acerta dali: a peça que sobra volta para o
+ *    ILNET, e a que falta sai do almoxarifado em que estiver disponível —
+ *    qualquer um, e qualquer modelo; a que está em uso não sai.
  */
 
 type Linha = Record<string, unknown> & { osIxcId: number };
@@ -51,6 +51,8 @@ function montar() {
     // Na prateleira do ILNET: uma ONU, e a escada (patrimônio, mas ferramenta).
     [40001, { id: '40001', id_produto: '12', situacao: '1', id_almoxarifado: '4', serial: '40001', serial_fornecedor: 'FHTT0000AAAA' }],
     [40002, { id: '40002', id_produto: '77', situacao: '1', id_almoxarifado: '4', serial: '40002' }],
+    // Na van do Cleyson, disponível com o técnico.
+    [40010, { id: '40010', id_produto: '12', situacao: '7', id_almoxarifado: '29', serial: '40010', id_mac: 'FH:TT:00:00:BB:BB' }],
   ]);
   const os = [
     fechada(1),
@@ -141,6 +143,27 @@ function montar() {
           situacao: '1',
         })),
     ),
+    // A busca pelo código, em todas as peças: no MAC, no número ou na série.
+    pecasPeloCodigo: jest.fn(async (codigo: string) => {
+      const alvo = codigo.toUpperCase().replace(/[^0-9A-Z]/g, '');
+      return [...pecas.entries()]
+        .filter(([id, p]) =>
+          [p.serial ?? id, p.id_mac, p.serial_fornecedor].some((x) =>
+            String(x ?? '').toUpperCase().replace(/[^0-9A-Z]/g, '').includes(alvo),
+          ),
+        )
+        .map(([id, p]) => ({
+          patrimonioId: id,
+          produtoId: Number(p.id_produto ?? 12),
+          descricao: p.id_produto === '77' ? 'ESCADA' : 'ONU SIMPLES AN5506-01-A',
+          numeroPatrimonial: String(p.serial ?? id),
+          mac: (p.id_mac as string | undefined) ?? null,
+          numeroSerie: (p.serial_fornecedor as string | undefined) ?? null,
+          almoxId: Number(p.id_almoxarifado ?? 0),
+          situacao: String(p.situacao),
+          exata: false,
+        }));
+    }),
     produtoParaOs: jest.fn(async (id: number) => ({
       id,
       unidadeId: 1,
@@ -394,6 +417,30 @@ describe('ConferenciaService.emprestarComodato', () => {
     expect(r.semListaDeAparelhos).toBe(false);
     // A escada é patrimônio, mas não é aparelho de cliente.
     expect(r.aparelhos.map((a) => a.patrimonioId)).toEqual([40001]);
+    expect(r.aparelhos[0]).toMatchObject({ almoxId: 4, almoxarifado: 'ILNET' });
+  });
+
+  it('a busca pelo código acha em qualquer almoxarifado, e o que está em uso vem à parte', async () => {
+    const t = montar();
+    // A ONU da van do Cleyson, pelo fim do MAC digitado sem ":".
+    const naVan = await t.service.procurarParaEmprestar('00bbbb');
+    expect(naVan.aparelhos).toEqual([
+      expect.objectContaining({ patrimonioId: 40010, almoxId: 29, almoxarifado: 'CLEYSON', situacao: '7' }),
+    ]);
+    expect(naVan.emUso).toEqual([]);
+
+    // A que está em comodato com um cliente não pode sair: vem em "emUso", com o porquê.
+    const emComodato = await t.service.procurarParaEmprestar('37817');
+    expect(emComodato.aparelhos).toEqual([]);
+    expect(emComodato.emUso).toEqual([
+      expect.objectContaining({ patrimonioId: 37817, situacao: 'em comodato', almoxarifado: 'CLEYSON' }),
+    ]);
+
+    // Qualquer modelo: a escada (fora da lista de aparelhos) também se acha.
+    const escada = await t.service.procurarParaEmprestar('40002');
+    expect(escada.aparelhos.map((a) => a.patrimonioId)).toEqual([40002]);
+
+    await expect(t.service.procurarParaEmprestar(' a:b ')).rejects.toThrow(/ao menos 3/);
   });
 
   it('põe a peça do ILNET no contrato da OS, e devolve o comodato relido', async () => {
@@ -421,13 +468,25 @@ describe('ConferenciaService.emprestarComodato', () => {
     expect(r.comodatoDoContrato.map((c) => c.patrimonioId)).toContain(40001);
   });
 
-  it('só sai o que está na prateleira do ILNET agora, e só aparelho de cliente', async () => {
+  it('a peça sai do almoxarifado em que está: a van do técnico, com a filial dela', async () => {
+    const t = montar();
+    const r = await t.service.emprestarComodato(1, 40010, chefe);
+    expect(t.ixc.create).toHaveBeenCalledWith(
+      'cliente_contrato_comodato',
+      expect.objectContaining({ id_patrimonio: '40010', id_almox: '29', filial_id: '1', mac: 'FH:TT:00:00:BB:BB' }),
+    );
+    expect(r.origem).toBe('CLEYSON');
+    expect(r.aviso).toBeNull();
+  });
+
+  it('a peça em uso não sai; a de qualquer modelo disponível sai', async () => {
     const t = montar();
     // Em comodato com outro cliente, no almoxarifado do técnico.
-    await expect(t.service.emprestarComodato(1, 31483, chefe)).rejects.toThrow(/já não está disponível em "ILNET"/);
-    await expect(t.service.emprestarComodato(1, 40002, chefe)).rejects.toThrow(/não está na lista de aparelhos/);
+    await expect(t.service.emprestarComodato(1, 31483, chefe)).rejects.toThrow(/está em comodato em "CLEYSON"/);
     await expect(t.service.emprestarComodato(1, 99999, chefe)).rejects.toThrow(/não foi achado/);
     expect(t.ixc.create).not.toHaveBeenCalled();
+    // A escada não está na lista de aparelhos, mas quem confere pode pôr.
+    await expect(t.service.emprestarComodato(1, 40002, chefe)).resolves.toMatchObject({ origem: 'ILNET' });
   });
 
   it('sem contrato na OS, não há onde pôr', async () => {

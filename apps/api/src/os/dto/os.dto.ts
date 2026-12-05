@@ -194,7 +194,7 @@ export class ConferirOsDto {
 
 /** A conferência põe um aparelho do almoxarifado ILNET no contrato da OS. */
 export class EmprestarComodatoDto {
-  /** A peça (`patrimonio.id`), escolhida na prateleira do ILNET. */
+  /** A peça (`patrimonio.id`), disponível em qualquer almoxarifado do IXC. */
   @Transform(inteiro) @IsInt() @Min(1)
   patrimonioId!: number;
 }

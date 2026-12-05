@@ -81,15 +81,21 @@ export class ConferenciaController {
     return this.conferencia.devolverComodato(osId, comodatoId, quem(req));
   }
 
-  /** Os aparelhos de cliente na prateleira do almoxarifado ILNET, para pôr num contrato. */
+  /** Os aparelhos de cliente na prateleira do almoxarifado ILNET — a lista que a janela abre. */
   @Get('comodato/para-emprestar')
   paraEmprestar() {
     return this.conferencia.paraEmprestar();
   }
 
+  /** Os aparelhos com o código (MAC, série, patrimônio), em qualquer almoxarifado do IXC. */
+  @Get('comodato/procurar')
+  procurarParaEmprestar(@Query('codigo') codigo = '') {
+    return this.conferencia.procurarParaEmprestar(codigo);
+  }
+
   /**
-   * Põe um aparelho do almoxarifado ILNET em comodato no contrato da OS, no
-   * IXC. Devolve o comodato do contrato relido.
+   * Põe um aparelho em comodato no contrato da OS, no IXC, tirado do
+   * almoxarifado em que ele está. Devolve o comodato do contrato relido.
    */
   @Post('os/:osId/comodato/emprestar')
   @HttpCode(200)
